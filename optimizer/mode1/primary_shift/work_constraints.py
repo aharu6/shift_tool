@@ -3158,17 +3158,18 @@ class WorkConstraints(BaseConstraint):
                 ):
                     continue
 
-                if window_start >= 1 and all(
-                    self._is_year_end_holiday_date(self._get_date(d))
-                    for d in window_days
-                ):
-                    continue
-
                 dates = [
                     datetime.date(self.year, self.month, 1)
                     + datetime.timedelta(days=d - 1)
                     for d in window_days
                 ]
+                #年末年始（12/30〜1/3）にかかる窓は連続休暇制約の対象外（#123）
+                #前月から続く窓や、年末年始を一部だけ含む窓も対象外とする
+                if any(
+                    self._is_year_end_holiday_date(date)
+                    for date in dates
+                ):
+                    continue
                 if all(
                     date.weekday() == 6 or date in self.holiday_dates
                     or jpholiday.is_holiday(date)

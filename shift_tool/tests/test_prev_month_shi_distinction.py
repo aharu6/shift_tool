@@ -34,7 +34,8 @@ def _make_constraint(prev_hope):
     constraint.primary_sections = sections
     constraint.eligible_sections = {staff: [4]}
     constraint.shifts = shifts
-    constraint.year, constraint.month = 2026, 1
+    #1月だと年末年始の制約撤廃（#123）で窓が対象外になり「指」の区別が効かないため2月にする
+    constraint.year, constraint.month = 2026, 2
     constraint.holiday_dates = set()
     constraint.hope_list = pd.DataFrame(7, index=[staff], columns=range(1, 4))
     constraint.hope_day_column_map = {day: day for day in range(1, 4)}

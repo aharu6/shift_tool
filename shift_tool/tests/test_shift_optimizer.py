@@ -505,6 +505,8 @@ def test_day_off_var_uses_separate_cache_and_is_complement_of_work_flag():
 
 def test_consecutive_day_off_requires_previous_month_shift_at_month_start():
     constraint, staff = _make_work_day_constraint(days=1)
+    #1月だと年末年始の制約撤廃（#123）で窓が対象外になり前月チェックに到達しないため2月にする
+    constraint.month = 2
     constraint._get_hope_value = lambda staff, day, default=7: 7
     constraint._hope_matches = lambda value, values: value in values
 
@@ -1553,6 +1555,8 @@ def test_consecutive_day_off_skips_window_of_fixed_off_days():
 
 def test_consecutive_day_off_counts_previous_month_off_only():
     constraint, staff = _make_work_day_constraint(days=1)
+    #1月だと年末年始の制約撤廃（#123）で窓が対象外になるため2月にする
+    constraint.month = 2
     constraint.eligible_sections = {staff: [4]}
     constraint._get_hope_value = lambda staff, day, default=7: 7
     constraint._hope_matches = lambda value, values: value in values
