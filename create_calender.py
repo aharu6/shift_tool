@@ -274,6 +274,25 @@ class CalendarCreator:
             .shift(1)
             .apply(lambda value: '○' if value == '◎' else ' ')
         )
+        #前月最終日の当直者は今月1日も当直明け（○）とする（#114）
+        #前日の当直が前月末で今月の結果に現れないため、上のshiftでは1日に○が付かない。
+        #最適化側では1日は出勤不可になっているので、表示も明けに合わせる。
+        prev_month_oncall_staff = getattr(
+            optimizer, 'prev_month_oncall_staff_ids', set()
+        ) or set()
+        if prev_month_oncall_staff:
+            def _oncall_name_key(value):
+                """前月末当直者リストと結果の名前を突き合わせるキーを作る。"""
+                return normalize_staff_name(value).removesuffix("(◎のみ)").strip()
+            prev_month_oncall_keys = {
+                _oncall_name_key(name) for name in prev_month_oncall_staff
+            }
+            day_one_mask = (
+                pd.to_numeric(df_result_cleaned['日付'], errors='coerce') == 1
+            ) & df_result_cleaned['Name'].map(_oncall_name_key).isin(
+                prev_month_oncall_keys
+            )
+            df_result_cleaned.loc[day_one_mask, '明け'] = '○'
         #希望リストを縦長に変換
         #後に結合する用
         normalized_hope = hope_list[['Name', *hope_day_columns.values()]].rename(
