@@ -69,6 +69,8 @@ class Mode1Optimizer:
             if previous_month_shift is not None else {}
         )
         previous_month_shift = GetPreviousData._cleaning_previous_month_shift(previous_month_shift)
+        #前月の希望（任意入力、#157）。前月シフトの「指」が希望の指定休か割り当てかを区別するために使う
+        previous_month_hope = GetPreviousData._load_previous_month_hope()
         previous_month_oncall_staff_ids = GetPreviousData._extract_previous_month_oncall_staff_ids(
             previous_month_shift
         )
@@ -195,6 +197,7 @@ class Mode1Optimizer:
                                     previous_month_oncall_counts=previous_month_oncall_counts,
                                     previous_months_with_two_oncalls=previous_months_with_two_oncalls,
                                     previous_month_shift=previous_month_shift,
+                                    previous_month_hope=previous_month_hope,
                                     previous_year_end_shift=previous_year_end_shift,
                                     previous_year_december_30_staff=previous_year_december_30_staff,
                                     previous_december_31_staff=previous_december_31_staff,

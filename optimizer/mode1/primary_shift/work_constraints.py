@@ -3016,6 +3016,34 @@ class WorkConstraints(BaseConstraint):
                 r"\(◎のみ\)", "",
                 regex=True,
             )
+        #前月希望（任意入力）があれば、スタッフ名のキーを前月シフトと同じ形に整える
+        prev_hope = getattr(self.optimizer, 'prev_month_hope', None)
+        prev_hope_rows = None
+        if prev_hope is not None:
+            prev_hope_rows = prev_hope.copy()
+            prev_hope_rows["_key"] = prev_hope_rows["Name"].map(normalize_staff_name)
+            prev_hope_rows["_key"] = prev_hope_rows["_key"].replace(
+                r"\(◎のみ\)", "",
+                regex=True,
+            )
+        def prev_month_hope_off_requested(staff,relative_day):
+            """
+            前月希望でその日に休み希望（指定休・有給・夏休等）を出していたかを返す（#157）。
+            前月希望データがない・スタッフや列が見つからない場合はNoneを返し、
+            呼び出し側で従来の記号判定にフォールバックする。
+            """
+            if prev_hope_rows is None:
+                return None
+            rows = prev_hope_rows.loc[prev_hope_rows["_key"] == normalize_staff_name(staff)]
+            if rows.empty:
+                return None
+            column = str(relative_day)
+            if column not in prev_hope_rows.columns:
+                return None
+            value = rows[column].values[0]
+            if pd.isna(value):
+                return None
+            return self._hope_matches(value, FORCED_OFF_HOPE_VALUES)
         #希望にて除外する休み名称
         hope_off_texts = {"指","有","夏","特","慶","育","産"}
         def is_prev_month_day_off(staff,relative_day,check_sections):
@@ -3048,6 +3076,14 @@ class WorkConstraints(BaseConstraint):
             # 前月CSVは「1」「4」「17」のような section ID、
             # または section 名を含む文字列として保存されている。
             
+            #「指」は希望で取った指定休と割り当ての指定休の両方があり得る（#157）
+            #前月希望データがあれば希望の有無で区別し、割り当ての指定休なら休みとして数える
+            if value_text == "指":
+                off_requested = prev_month_hope_off_requested(staff, relative_day)
+                if off_requested is None:
+                    return 0
+                return 0 if off_requested else 1
+
             #希望休の場合カウントしない
             if value_text in hope_off_texts:
                 return 0
