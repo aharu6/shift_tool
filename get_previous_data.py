@@ -355,6 +355,70 @@ class GetPreviousData:
         last_week_df.attrs['oncall_counts'] = previous_month_oncall_counts
         return last_week_df
 
+    def _load_previous_month_hope():
+        """前月の希望ファイルを任意入力として読み込む（#157）。
+
+        前月シフト表の「指」が、希望で取った指定休か割り当ての指定休かを
+        区別するために使う。ファイルが選択されなかった場合や読み込みに
+        失敗した場合はNoneを返し、呼び出し側は従来の記号判定に
+        フォールバックする（前月希望は必須ではない）。
+
+        戻り値は前月シフトと同じ形：Name列＋相対日列（"-1"が前月末日、
+        過去8日分）。セルの値は希望の表記のまま（数値IDへの変換は
+        ShiftOptimizer側で行う）。
+        """
+        hope_path = tkinter.filedialog.askopenfilename(
+            title="前月の希望ファイルを選択してください（任意：キャンセルすると従来の記号判定で処理します）",
+            initialdir=iDir,
+            filetypes=[("Excel files", "*.xlsx")],
+        )
+        if not hope_path:
+            print("前月希望ファイルが選択されなかったため、従来の記号判定で処理します")
+            return None
+        if not Path(hope_path).exists():
+            print(f"前月希望ファイルが見つかりません: {hope_path}")
+            return None
+
+        try:
+            hope_df = pd.read_excel(hope_path, skiprows=[1])
+            #1列目は何もデータが入っていないので削除し、2列目（○月など）を"Name"に統一する
+            hope_df = hope_df.iloc[:, 1:]
+            hope_df.rename(columns={hope_df.columns[0]: "Name"}, inplace=True)
+            hope_df.rename(columns=GetPreviousData._normalize_day_columns(hope_df.columns), inplace=True)
+            day_columns = [c for c in hope_df.columns if GetPreviousData._is_int_lile(c)]
+        except Exception as exc:
+            print(f"前月希望ファイルの読み込みに失敗しました: {exc}")
+            return None
+
+        if not day_columns:
+            print(f"前月希望に日付列が見つかりません: {hope_path}")
+            return None
+
+        max_target_day = max(int(str(c).strip()) for c in day_columns)
+        #前月シフトと同じく、末日を-1とする相対日列に変換する
+        for offset in range(max_target_day, -1, -1):
+            hope_df.rename(columns={str(max_target_day - offset): str(-offset - 1)}, inplace=True)
+
+        hope_df = hope_df[hope_df["Name"].notna()]
+        try:
+            hope_df = normalize_name_index(
+                hope_df,
+                source_label=hope_path,
+                name_column="Name",
+                allow_index_fallback=True,
+            )
+        except ValueError as exc:
+            #任意入力のため、名前の不整合では全体を止めず従来判定にフォールバックする
+            print(f"前月希望の名前を正規化できないため、従来の記号判定で処理します: {exc}")
+            return None
+        hope_df = hope_df.replace(pd.NA, "なし")
+
+        relative_columns = [
+            str(offset_day) for offset_day in range(-1, -8, -1)
+            if str(offset_day) in hope_df.columns
+        ]
+        return hope_df[["Name"] + relative_columns]
+
     @staticmethod
     def _load_december_carryover(year: int, staff_names):
         """12月結果から翌1月1〜3日の確定勤務・当直ペアを読み込む。"""

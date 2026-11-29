@@ -214,6 +214,7 @@ def test_mode1_passes_previous_year_worked_staff_to_optimizer(tmp_path, monkeypa
     monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda **_: next(selected))
     _inputs(monkeypatch, "2026", str(month), "10")
     monkeypatch.setattr(GetPreviousData, "_load_previous_month_shift", lambda: None)
+    monkeypatch.setattr(GetPreviousData, "_load_previous_month_hope", lambda: None)
     monkeypatch.setattr(GetPreviousData, "_cleaning_previous_month_shift", lambda value: value)
     monkeypatch.setattr(GetPreviousData, "_extract_previous_month_oncall_staff_ids", lambda _: {})
     monkeypatch.setattr(GetPreviousData, "_load_previous_month_oncall_staff_ids", lambda **_: {})

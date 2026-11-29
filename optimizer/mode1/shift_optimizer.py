@@ -18,7 +18,7 @@ from optimizer.method.hope_dates import build_hope_day_column_map
 
 class ShiftOptimizer(BaseShiftOptimizer):
     def __init__(self,year,month,holidays,staff_list_pass,hope_list,offrequest_day,
-                previous_month_oncall_staff_ids=None,previous_month_shift=None,previous_year_end_shift=None,
+                previous_month_oncall_staff_ids=None,previous_month_shift=None,previous_month_hope=None,previous_year_end_shift=None,
                 previous_year_december_30_staff=None,previous_december_31_staff=None,
                 previous_january_1_staff=None,
                 previous_january_2_staff=None,
@@ -95,6 +95,17 @@ class ShiftOptimizer(BaseShiftOptimizer):
                     self.hope_list.loc[staff, column] = mark
                     carryover_oncall_requests.append((staff, column))
         self.prev_month_shift = previous_month_shift
+        #前月の希望リスト（任意入力、#157）。前月シフトと同じ相対日列（"-1"が前月末日）で、
+        #「指」が希望の指定休かどうかを区別するために使う。値の変換は下で行う
+        self.prev_month_hope = previous_month_hope
+        if self.prev_month_hope is not None:
+            #前月希望も当月の希望リストと同じく数値IDに変換しておく
+            for column in self.prev_month_hope.columns:
+                if column == "Name":
+                    continue
+                self.prev_month_hope[column] = self.prev_month_hope[column].apply(
+                    self._normalize_mode1_hope
+                )
         self.previous_oncall_counts = dict(previous_oncall_counts or {})
         self.previous_month_oncall_counts = dict(previous_month_oncall_counts or {})
         self.previous_months_with_two_oncalls = dict(
