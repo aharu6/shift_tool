@@ -63,13 +63,90 @@ def test_january_off_days_do_not_consume_december_off_limit():
     assert cp_model.CpSolver().Solve(constraint.model) == cp_model.OPTIMAL
 
 
-def test_december_leave_keeps_existing_exemption():
-    constraint, off = _make_constraint(hopes={31: 3})
+def test_december_full_month_leave_keeps_exemption():
+    """月全体が育休のスタッフは指定休の上限の対象外（#155）。"""
+    constraint, off = _make_constraint(
+        hopes={day: 3 for day in range(1, 32)}
+    )
     constraint.apply_offrequest_constraints()
     constraint.model.Add(off[1] == 1)
     constraint.model.Add(off[2] == 1)
 
     assert cp_model.CpSolver().Solve(constraint.model) == cp_model.OPTIMAL
+
+
+def test_december_single_leave_day_counts_remaining_days():
+    """育休が1日だけなら、残りの日は通常どおり集計される（#155）。"""
+    constraint, off = _make_constraint(hopes={1: 3})
+    constraint.apply_offrequest_constraints()
+    constraint.model.Add(off[2] == 1)
+    constraint.model.Add(off[3] == 1)
+
+    assert cp_model.CpSolver().Solve(constraint.model) == cp_model.INFEASIBLE
+
+
+def test_december_return_from_leave_applies_cap_after_return():
+    """月途中で育休から復帰したスタッフは、復帰後の日に上限がかかる（#155）。"""
+    constraint, off = _make_constraint(
+        hopes={day: 3 for day in range(1, 21)}
+    )
+    constraint.apply_offrequest_constraints()
+    constraint.model.Add(off[25] == 1)
+    constraint.model.Add(off[26] == 1)
+
+    assert cp_model.CpSolver().Solve(constraint.model) == cp_model.INFEASIBLE
+
+
+def test_december_offs_during_leave_do_not_consume_limit():
+    """育休期間中の非出勤は上限を消費しない（#155）。"""
+    constraint, off = _make_constraint(
+        hopes={day: 3 for day in range(1, 21)}
+    )
+    constraint.apply_offrequest_constraints()
+    constraint.model.Add(off[10] == 1)
+    constraint.model.Add(off[25] == 1)
+
+    assert cp_model.CpSolver().Solve(constraint.model) == cp_model.OPTIMAL
+
+
+def test_return_from_leave_diagnostic_counts_only_non_leave_days():
+    """診断も育休の日を除いて集計する（#155）。"""
+    hopes = {day: 3 for day in range(1, 21)}
+    constraint, _ = _make_constraint(hopes=hopes, fixed_days=(25, 26))
+    with pytest.raises(ValueError, match="指定休超過"):
+        constraint.log_offrequest_conflicts()
+
+    constraint, _ = _make_constraint(hopes=hopes, fixed_days=(10,))
+    assert constraint.log_offrequest_conflicts() == {}
+
+
+def test_december_mid_month_leave_applies_cap_before_leave():
+    """月途中から育休のスタッフは、休業までの期間に通常の上限がかかる（#155）。"""
+    constraint, off = _make_constraint(hopes={31: 3})
+    constraint.apply_offrequest_constraints()
+    constraint.model.Add(off[1] == 1)
+    constraint.model.Add(off[2] == 1)
+
+    assert cp_model.CpSolver().Solve(constraint.model) == cp_model.INFEASIBLE
+
+
+def test_december_mid_month_leave_within_limit_is_feasible():
+    """月途中から育休でも、休業までの非出勤が上限内なら解ける（#155）。"""
+    constraint, off = _make_constraint(hopes={21: 3})
+    constraint.apply_offrequest_constraints()
+    constraint.model.Add(off[1] == 1)
+
+    assert cp_model.CpSolver().Solve(constraint.model) == cp_model.OPTIMAL
+
+
+def test_mid_month_leave_diagnostic_counts_only_workable_period():
+    """診断も休業までの期間だけを数える（#155）。"""
+    constraint, _ = _make_constraint(hopes={3: 3}, fixed_days=(1, 2))
+    with pytest.raises(ValueError, match="指定休超過"):
+        constraint.log_offrequest_conflicts()
+
+    constraint, _ = _make_constraint(hopes={3: 3}, fixed_days=(5,))
+    assert constraint.log_offrequest_conflicts() == {}
 
 
 def test_december_fixed_days_still_trigger_diagnostic():
