@@ -337,6 +337,23 @@ class WorkConstraints(BaseConstraint):
             self._hope_matches(self._get_hope_value(staff, day,default=7), targets)
             for day in self._current_month_days()
         )
+
+    def _offrequest_count_days(self, staff, targets=frozenset({3, 12})):
+        """
+        指定休の集計対象日を返す（#155）。
+
+        育休(3)・産休(12)の日は集計から除き、それ以外の当月の日をすべて対象にする。
+        これにより、月途中で休業に入る場合も、月途中で休業から復帰する場合も、
+        実際に勤務できる日だけに上限が適用される。
+        休業が月全体に及ぶ場合は空リストになる（＝制約の対象外）。
+        """
+        return [
+            day
+            for day in self._current_month_days()
+            if not self._hope_matches(
+                self._get_hope_value(staff, day, default=7), targets
+            )
+        ]
         
     NON_COUNTED_HOPES = FORCED_OFF_HOPE_VALUES - {14} | {6, 11, 16}  # 学会、研修、当直明け希望（16）を追加
 
@@ -379,17 +396,19 @@ class WorkConstraints(BaseConstraint):
         ).OnlyEnforceIf(counted_off.Not())
         return counted_off
         
-    def _fixed_counted_off_days(self, staff):
+    def _fixed_counted_off_days(self, staff, target_days=None):
         """
         指定休としてカウントされ、かつ休みが確定している日を返す。
         [日曜祝日FALSEの場合]
         - 確定で指定休としてカウントされる
         - 当日夏休み・有給などの休暇が申請されている場合はカウントしない
         - 当日出勤希望がある場合はカウントしない
-        
+
+        target_days を渡すと、その範囲の日だけを対象にする（育休・産休の日を
+        除いた日だけを集計するため。#155）
         """
         days = []
-        for day in self._current_month_days():
+        for day in (self._current_month_days() if target_days is None else target_days):
             if self._half_day_hope(staff, day) is not None:
                 continue
             hope_value = self._get_hope_value(staff, day, default=7)
@@ -420,13 +439,17 @@ class WorkConstraints(BaseConstraint):
                 continue
             if 16 in self.get_eligible_sections.get(staff, []):
                 continue
-            if self._has_leave_request_in_month(staff):
+            # 育休・産休の扱い（#155）: 育休・産休の日を除いた日だけを集計する。
+            # 月全体が休業の場合は対象外
+            has_leave = self._has_leave_request_in_month(staff)
+            period_days = self._offrequest_count_days(staff)
+            if has_leave and not period_days:
                 continue
 
-            fixed_days = self._fixed_counted_off_days(staff)
+            fixed_days = self._fixed_counted_off_days(staff, period_days)
             half_units = sum(
                 sum(kind == "指" for kind in half[1].values())
-                for day in self._current_month_days()
+                for day in period_days
                 for half in [self._half_day_hope(staff, day)]
                 if half is not None
             )
@@ -439,9 +462,16 @@ class WorkConstraints(BaseConstraint):
             ]
             fixed_total = len(fixed_days) + half_units / 2
             over = fixed_total - self.offrequest_day
+            period_note = (
+                f"（育休・産休の日を除いた{len(period_days)}日を集計し上限を適用。"
+                f"当月指定休={len(designated_days) + half_units / 2:g}日）"
+                if has_leave
+                else ""
+            )
             print(
                 f"[指定休診断] {staff}: 確定休み={fixed_total:g}日 "
                 f"(希望の指={len(designated_days)}日) / 上限={self.offrequest_day}日"
+                f"{period_note}"
             )
             if over > 0:
                 conflicts[staff] = fixed_days
@@ -470,7 +500,10 @@ class WorkConstraints(BaseConstraint):
         - 月間の非出勤は self.offrequest_day に基づく
         - 夏休み、有給、育休、産休、特別休暇、慶弔休暇はself.offrequest_dayに含めない
         - 非出勤と希望の指定休を0.5日単位で集計し、self.offrequest_dayを上限とする
-        - 育休・産休を1日でももつスタッフ・外来スタッフ・休職中スタッフは制約の対象外
+        - 外来スタッフ・休職中スタッフは制約の対象外
+        - 育休・産休の日は集計から除き、残りの日に上限を適用する（#155）。
+          月途中で休業に入る場合も、休業から復帰する場合も同じ扱いで、
+          月全体が休業の場合は対象外
         """
         limit_units = self.offrequest_day * 2
         if not isinstance(limit_units, numbers.Real) or not float(limit_units).is_integer() or limit_units < 0:
@@ -487,14 +520,23 @@ class WorkConstraints(BaseConstraint):
             if 16 in self.get_eligible_sections.get(staff, []):#外来
                 continue
             
-            #hope_mapping :12,3 育休。産休が1日でもある場合は制約の対象外
+            # 育休・産休（hope_mapping: 3=育休, 12=産休）の扱い（#155）
+            # 育休・産休の日を集計から除き、残りの日に通常の上限を適用する。
+            # 月途中で休業に入る場合も、休業から復帰する場合も同じ扱い。
+            # 月全体が休業の場合は集計対象日が無く、制約の対象外になる
+            count_days = self._offrequest_count_days(staff)
             if self._has_leave_request_in_month(staff):
-                print(f"staff{staff}は育休・産休の希望があるため指定休の日数確保制約の対象外")
-                continue
-            
+                if not count_days:
+                    print(f"staff{staff}は月全体が育休・産休のため指定休の日数確保制約の対象外")
+                    continue
+                print(
+                    f"staff{staff}は育休・産休の日を除いた{len(count_days)}日のみ"
+                    f"指定休の上限を適用"
+                )
+
             #self.offrequest_day: 非出勤数が指定休の数 となるようにする
             #非出勤に夏休み・有給・育休・産休・特別休暇・慶弔休暇は含めないのでスタッフごとの実際の非出勤の数はnon_attendanceで取得する
-            for day in self._current_month_days():
+            for day in count_days:
                 half = self._half_day_hope(staff, day)
                 if half is not None:
                     optional = getattr(self.optimizer, "optional_half_work", {}).get((staff, day))
