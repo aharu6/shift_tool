@@ -1,3 +1,5 @@
+import datetime
+
 import jpholiday
 import os
 from pathlib import Path
@@ -15,6 +17,61 @@ from config.sections import PRIMARY_SECTIONS
 from config.concurrent_sections import CONCURRENT_SECTIONS
 
 iDir = os.path.abspath(os.path.join(os.path.dirname(__file__),'..','..'))
+
+def build_staffing_shortage_rows(optimizer, solver):
+    """
+    解けたソルバーから配置不足レポート用の行を作成する（#156）。
+
+    mode2 の配置目標（WeeklyPlacementOptimizer.add_daily_staffing_targets）
+    が記録した optimizer.staffing_shortages
+    （(日, ラベル, 不足変数, 目標人数) のタプル列）のうち、解で不足が
+    1名以上あるものをレポート行に変換する。
+
+    ラベルは「化療_AM」「調剤PM」のようにフロア名の末尾に時間帯が
+    ついている（「1-2F必須メンバー」のように時間帯のないラベルもある）。
+    配置人数は「目標人数 − 不足数」で求める。
+    並びは日付 → フロア（目標定義の順） → AM・PM の順とする。
+    """
+    floor_order = [
+        "調剤", "1-2F", "3F", "4F", "5F", "化療", "DI", "入退院センター",
+        "1-2F必須メンバー",
+    ]
+    period_order = {"AM": 0, "PM": 1, "": 2}
+    weekday_names = [
+        "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日", "日曜日",
+    ]
+    rows = []
+    for day, label, variable, target in getattr(
+        optimizer, "staffing_shortages", []
+    ):
+        shortage = solver.Value(variable)
+        if shortage <= 0:
+            continue
+        if label.endswith(("AM", "PM")):
+            floor, period = label[:-2].rstrip("_"), label[-2:]
+        else:
+            floor, period = label, ""
+        date = datetime.date(optimizer.year, optimizer.month, day)
+        rows.append({
+            "日付": date.strftime("%m/%d"),
+            "曜日": weekday_names[date.weekday()],
+            "フロア": floor,
+            "時間帯": period,
+            "必要人数": target,
+            "配置人数": target - shortage,
+            "不足数": shortage,
+            "_sort": (
+                day,
+                floor_order.index(floor)
+                if floor in floor_order else len(floor_order),
+                period_order.get(period, 2),
+            ),
+        })
+    rows.sort(key=lambda row: row["_sort"])
+    for row in rows:
+        del row["_sort"]
+    return rows
+
 
 class Mode2Optimizer:
     @staticmethod
@@ -312,6 +369,18 @@ class Mode2Optimizer:
     
         weekly_dir = Path("result/weekly")
         weekly_dir.mkdir(parents=True, exist_ok=True)#なければディレクトリを作成する
+        # 配置不足があれば週間予定表に合わせてレポートを出力する（#156）
+        shortage_rows = build_staffing_shortage_rows(optimizer, solver)
+        report_file = CalendarCreator.mk_staffing_shortage_report(
+            shortage_rows, year, month, weekly_dir
+        )
+        if report_file is not None:
+            print(
+                f"⚠️ 配置不足が{len(shortage_rows)}件あります。"
+                f"レポートを出力しました: {report_file}"
+            )
+        else:
+            print("配置不足はありませんでした")
         CalendarCreator.mk_weekly_shift_schedule(
             pd.DataFrame(shift_result),
             year,
