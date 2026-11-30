@@ -175,7 +175,11 @@ class ShiftOptimizer(BaseShiftOptimizer):
                         p in leave and leave[p] != kind
                         for p, kind in hope_leave.items()
                     )
-            conflict = conflict or (oncall and str(hope).rstrip().endswith("×"))
+            # 当直不可の×は先頭（×PM出）でも末尾（PM出×）でもよい（#111）
+            hope_text = str(hope).strip()
+            conflict = conflict or (
+                oncall and (hope_text.startswith("×") or hope_text.endswith("×"))
+            )
         elif half_attendance is not None and self._normalize_attendance_mark(hope) in {
             "休み", "指", "有", "夏", "特", "慶", "育", "産", "学会", "学", "研修", "研",
             "出", "出勤", "出当×", "出×", "出◎", "1",
