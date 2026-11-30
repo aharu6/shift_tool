@@ -777,7 +777,12 @@ def test_saturday_admission_and_chemo_count_in_correct_periods():
     assert shortages["化療_PM"] == 1
 
 
-def test_sunday_uses_manager_or_other_eligible_floor():
+def test_sunday_manager_gets_no_primary_assignment():
+    """#38: 日曜日は課長（25に配置可能なスタッフ）を専属業務に配置しない。
+
+    部長（26）や一般スタッフの日曜配置は従来どおり。課長も平日は通常どおり
+    1つの専属業務に配置される。
+    """
     constraint = WeeklyPlacementOptimizer.__new__(WeeklyPlacementOptimizer)
     constraint.model = cp_model.CpModel()
     constraint.staff = pd.DataFrame(
@@ -793,6 +798,11 @@ def test_sunday_uses_manager_or_other_eligible_floor():
     constraint.mode1_attendance_list = pd.DataFrame(
         "", index=constraint.staff.index, columns=range(1, 8)
     )
+    constraint.hope_list = pd.DataFrame(
+        7, index=constraint.staff.index, columns=range(1, 8)
+    )
+    constraint.hope_day_column_map = {day: day for day in range(1, 8)}
+    constraint.debug_enabled = False
     constraint.optimizer = SimpleNamespace(
         porifa_tuesday=2,
         _normalize_attendance_mark=lambda value: value,
@@ -808,9 +818,60 @@ def test_sunday_uses_manager_or_other_eligible_floor():
     constraint.apply_exclusive_assignment()
     solver = cp_model.CpSolver()
     assert solver.Solve(constraint.model) == cp_model.OPTIMAL
-    assert solver.Value(constraint.shifts["A", 7, 25]) == 1
+    # 7日（日曜）: 課長のAはどの専属業務にも配置されない
+    assert all(
+        solver.Value(var) == 0
+        for (staff, day, section), var in constraint.shifts.items()
+        if staff == "A" and day == 7
+    )
+    # 日曜でも部長と一般スタッフは従来どおり配置される
     assert solver.Value(constraint.shifts["B", 7, 6]) == 1
     assert solver.Value(constraint.shifts["C", 7, 26]) == 1
+    # 1日（月曜）: 課長のAも通常どおり1つ配置される
+    assert sum(
+        solver.Value(var)
+        for (staff, day, section), var in constraint.shifts.items()
+        if staff == "A" and day == 1
+    ) == 1
+
+
+def test_sunday_manager_with_work_request_can_be_assigned():
+    """#38の例外: 日曜でも、出勤希望がある課長は配置可能とする。"""
+    constraint = WeeklyPlacementOptimizer.__new__(WeeklyPlacementOptimizer)
+    constraint.model = cp_model.CpModel()
+    constraint.staff = pd.DataFrame(
+        {"ポリファーマシーチーム": [False]}, index=["A"]
+    )
+    constraint.days, constraint.year, constraint.month = 7, 2026, 6
+    constraint.holiday_dates = set()
+    constraint.primary_sections = (0, 1, 6, 10, 11, 17, 25, 26)
+    constraint.get_eligible_sections = {"A": [1, 25]}
+    constraint.mode1_attendance_list = pd.DataFrame(
+        "", index=constraint.staff.index, columns=range(1, 8)
+    )
+    constraint.hope_list = pd.DataFrame(
+        7, index=constraint.staff.index, columns=range(1, 8)
+    )
+    constraint.hope_list.loc["A", 7] = 1  # 7日（日曜）に出勤希望
+    constraint.hope_day_column_map = {day: day for day in range(1, 8)}
+    constraint.debug_enabled = False
+    constraint.optimizer = SimpleNamespace(
+        porifa_tuesday=2,
+        _normalize_attendance_mark=lambda value: value,
+        get_attendance_status=lambda staff, day: True,
+    )
+    constraint.shifts = {
+        (staff, day, section): constraint.model.NewBoolVar(f"{staff}_{day}_{section}")
+        for staff in constraint.staff.index
+        for day in range(1, 8)
+        for section in constraint.primary_sections
+        if section not in (0, 17)
+    }
+    constraint.apply_exclusive_assignment()
+    solver = cp_model.CpSolver()
+    assert solver.Solve(constraint.model) == cp_model.OPTIMAL
+    # 出勤希望があるので、日曜でも課長セクションに配置される
+    assert solver.Value(constraint.shifts["A", 7, 25]) == 1
 
 
 def test_weekly_excel_palliative_times_and_nst(tmp_path):
