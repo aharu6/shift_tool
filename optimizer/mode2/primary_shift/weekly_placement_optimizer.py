@@ -198,6 +198,11 @@ class WeeklyPlacementOptimizer(BaseConstraint):
                                 day == porifa_tuesday and staff in porifa_members
                             ):
                                 chemo_available += 1
+                    if section == 3 and weekday == 5 and period == "PM":
+                        # 土曜PMは入退院センターの配置対象外で、上記の
+                        # 集計からも除外している。目標だけ登録すると
+                        # 常に不足になるため、目標も登録しない（#156）。
+                        continue
                     self._add_staffing_target(
                         day, f"{label}_{period}", sum(counted_staff), targets[label]
                     )
