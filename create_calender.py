@@ -120,19 +120,13 @@ def _rich_text_with_red(value, red_parts):
 
 
 def _apply_weekly_wrap_text(excel_path):
-    """週間予定表の表示整形（折り返しと列幅）を付ける（#218・#220）。
+    """週間予定表の全セルに折り返し設定を付ける（#218）。
 
     週間予定表のセル内では複数名を改行（\\n）で連結しているが、
     Excelは「折り返して全体を表示する」設定がないセルでは改行を
     表示に反映せず、名前が1行につながって見えてしまう
     （WindowsのExcelで報告）。書き出し後にopenpyxlで全セルへ
     wrap_text と上揃え（vertical="top"）を設定する。
-
-    あわせて列幅も固定する（#220）。様式が固定の帳票なので、内容に
-    応じた自動計算ではなく固定幅にして見た目を安定させる。
-    A列（専属業務名）は「外来（当直記載のみ）」が1行に収まる 22、
-    日付列はヘッダー「12/01 (火曜日)」が1行に収まる 14 とする
-    （合計 22 + 14×7 = 120 でA4横印刷でもほぼ収まる）。
 
     ファイルが存在しない場合（テストで to_excel が差し替えられて
     いる場合など）は何もしない。
@@ -141,7 +135,6 @@ def _apply_weekly_wrap_text(excel_path):
         return
     from openpyxl import load_workbook
     from openpyxl.styles import Alignment
-    from openpyxl.utils import get_column_letter
 
     workbook = load_workbook(excel_path)
     worksheet = workbook.active
@@ -149,9 +142,6 @@ def _apply_weekly_wrap_text(excel_path):
     for row in worksheet.iter_rows():
         for cell in row:
             cell.alignment = alignment
-    worksheet.column_dimensions["A"].width = 22
-    for column_index in range(2, worksheet.max_column + 1):
-        worksheet.column_dimensions[get_column_letter(column_index)].width = 14
     workbook.save(excel_path)
 
 
@@ -938,3 +928,24 @@ class CalendarCreator:
             _apply_weekly_wrap_text(week_file)
             files.append(week_file)
         return files
+
+
+    def mk_staffing_shortage_report(shortage_rows, year: int, month: int, weekly_dir: Path):
+        """配置不足レポートを週間予定表と同じフォルダに出力する（#156）。
+
+        ``shortage_rows`` は mode2 の配置目標に対する不足を表す辞書の
+        リスト（キー: 日付・曜日・フロア・時間帯・必要人数・配置人数・
+        不足数）。不足が1件以上ある場合だけ
+        ``配置不足レポート_YYYY_MM.xlsx`` を作成してそのパスを返す。
+        不足がなければファイルは作らず None を返す（週間予定表を
+        確認する時点で不足に気づけるようにするためのレポート）。
+        """
+        if not shortage_rows:
+            return None
+        report_file = weekly_dir / f"配置不足レポート_{year}_{month:02d}.xlsx"
+        report_df = pd.DataFrame(
+            shortage_rows,
+            columns=["日付", "曜日", "フロア", "時間帯", "必要人数", "配置人数", "不足数"],
+        )
+        report_df.to_excel(report_file, index=False)
+        return report_file
