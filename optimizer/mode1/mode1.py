@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 import pandas as pd
 from get_previous_data import GetPreviousData
 from required_staff import RequiredStaff
-from optimizer.method.staff_name_matching import normalize_name_index, normalize_staff_name, validate_name_alignment
+from optimizer.method.staff_name_matching import build_former_name_map, normalize_name_index, normalize_staff_name, validate_name_alignment
 from optimizer.method.staff_conditions import read_staff_conditions
 from optimizer.mode1.shift_optimizer import ShiftOptimizer
 from ortools.sat.python import cp_model
@@ -63,12 +63,23 @@ class Mode1Optimizer:
             print("エラー: スタッフ条件のファイルが選択されませんでした。")
             return 1
 
-        previous_month_shift = GetPreviousData._load_previous_month_shift()#前月のシフト
+        #旧姓→現姓の対応表を作る（#130・#70）。前月データの読み込み・集計で
+        #旧姓を現姓に寄せて同一人物として扱うために使う。スタッフ条件の
+        #本読み込みは従来どおり後段で行うため、ここで読めない場合は
+        #対応表なしで進め、エラーは後段の読み込みで surface させる
+        try:
+            former_name_map = build_former_name_map(
+                read_staff_conditions(staff_list_pass)
+            )
+        except Exception:
+            former_name_map = {}
+
+        previous_month_shift = GetPreviousData._load_previous_month_shift(former_name_map)#前月のシフト
         previous_month_oncall_counts = (
             dict(previous_month_shift.attrs.get('oncall_counts', {}))
             if previous_month_shift is not None else {}
         )
-        previous_month_shift = GetPreviousData._cleaning_previous_month_shift(previous_month_shift)
+        previous_month_shift = GetPreviousData._cleaning_previous_month_shift(previous_month_shift, former_name_map)
         #前月の希望（任意入力、#157）。前月シフトの「指」が希望の指定休か割り当てかを区別するために使う
         previous_month_hope = GetPreviousData._load_previous_month_hope()
         previous_month_oncall_staff_ids = GetPreviousData._extract_previous_month_oncall_staff_ids(
@@ -89,9 +100,9 @@ class Mode1Optimizer:
             print("当直履歴の読み込みが中止されたため、シフト作成を終了します。")
             return 1
         #前月の当直回数集計
-        previous_oncall_counts = GetPreviousData._sum_previous_month_shifts(previous_month_shifts)# 前月の当直回数を集計
+        previous_oncall_counts = GetPreviousData._sum_previous_month_shifts(previous_month_shifts, former_name_map)# 前月の当直回数を集計
         previous_months_with_two_oncalls = (
-            GetPreviousData._count_previous_months_with_two_oncalls(previous_month_shifts)
+            GetPreviousData._count_previous_months_with_two_oncalls(previous_month_shifts, former_name_map)
         )# 過去に当直が月ちょうど2回だった回数を集計
         previous_year_end_shift = None
         previous_year_december_30_staff = set()
