@@ -40,3 +40,6 @@ def test_weekly_schedule_cells_have_wrap_text(tmp_path):
             assert cell.alignment is not None
             assert cell.alignment.wrap_text is True
             assert cell.alignment.vertical == "top"
+    # 列幅（#220）: A列は22、日付列は14
+    assert worksheet.column_dimensions["A"].width == 22
+    assert worksheet.column_dimensions["B"].width == 14
