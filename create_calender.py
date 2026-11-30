@@ -119,6 +119,32 @@ def _rich_text_with_red(value, red_parts):
     return CellRichText(*blocks)
 
 
+def _apply_weekly_wrap_text(excel_path):
+    """週間予定表の全セルに折り返し設定を付ける（#218）。
+
+    週間予定表のセル内では複数名を改行（\\n）で連結しているが、
+    Excelは「折り返して全体を表示する」設定がないセルでは改行を
+    表示に反映せず、名前が1行につながって見えてしまう
+    （WindowsのExcelで報告）。書き出し後にopenpyxlで全セルへ
+    wrap_text と上揃え（vertical="top"）を設定する。
+
+    ファイルが存在しない場合（テストで to_excel が差し替えられて
+    いる場合など）は何もしない。
+    """
+    if not Path(excel_path).exists():
+        return
+    from openpyxl import load_workbook
+    from openpyxl.styles import Alignment
+
+    workbook = load_workbook(excel_path)
+    worksheet = workbook.active
+    alignment = Alignment(wrap_text=True, vertical="top")
+    for row in worksheet.iter_rows():
+        for cell in row:
+            cell.alignment = alignment
+    workbook.save(excel_path)
+
+
 def _apply_hope_red_font(excel_path, red_cells, red_parts=None):
     """希望由来の表示セルに赤フォントを付ける（#176）。
 
@@ -898,5 +924,7 @@ class CalendarCreator:
             )
             week_file = weekly_dir / f"Shift_week_{year}_{month:02d}_week{week_num}.xlsx"
             week_df.to_excel(week_file, index=True)
+            # セル内の改行がExcelで表示されるよう折り返しを設定する（#218）
+            _apply_weekly_wrap_text(week_file)
             files.append(week_file)
         return files
