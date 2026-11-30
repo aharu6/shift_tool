@@ -22,6 +22,7 @@ class ConcurrentConstraints(BaseConstraint):
         self.eligible_sections = self.get_eligible_sections#割り当て可能な業務名の制約を取得
         self.eligible_concurrent_sections = self._get_eligible_concurrent_sections()
         self.add_concurrent_base() #配置可能なセクション以外への配置を禁止
+        self.add_concurrent_attendance_base() #mode1で非出勤の日への配置を禁止（#96・#40・#100）
         self.add_selected_porifa_friday()#金曜日のポリファ対応
         self.add_mode2_ri()#RIの制約追加
         self.add_mode2_nst()
@@ -85,6 +86,29 @@ class ConcurrentConstraints(BaseConstraint):
                 self.model.Add(
                     sum(self.concurrent_shifts[(staff,day,section)] for section in ineligible_sections)==0
                 )
+
+    def add_concurrent_attendance_base(self):
+        """mode1の出勤表で非出勤の日には、兼務業務を一切配置しない（#96・#40・#100）。
+
+        兼務業務の出勤有無は「希望の有無」と「mode1での出勤・非出勤」を前提とする
+        決定（2026-11-30）に基づく基底制約。個別の兼務制約が希望ベースで候補者を
+        組み立てる場合でも、mode1で非出勤になった日には兼務を置かない。これにより
+        「兼務業務が出勤となっているのに専属業務が休み」という不整合（#40）と、
+        専属が休みの日への兼務配置（#96）を防ぐ。RIについても、専属の担当者が
+        休みの日はその人が候補から外れ、出勤している他のスタッフが入る（#100）。
+        """
+        for staff in self.staff.index:
+            for day in range(1, self.days + 1):
+                if self.optimizer.get_attendance_status(staff, day):
+                    continue
+                self.model.Add(
+                    sum(
+                        self.concurrent_shifts[(staff, day, section)]
+                        for section in self.optimizer.concurrent_sections
+                    )
+                    == 0
+                )
+
     def _get_mode2_available_staff(self,day,section_id,period=None):
         """mode1の出勤表とスタッフ条件から、当日の兼務候補者を返す"""
         available_staff = []
