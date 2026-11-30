@@ -4,6 +4,7 @@ import tkinter
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 from optimizer.method.staff_name_matching import (
+    map_former_name,
     normalize_name_index,
     normalize_staff_name,
     validate_name_alignment,
@@ -51,10 +52,13 @@ class GetPreviousData:
             if GetPreviousData._is_int_lile(column)
         }
 
-    def _cleaning_previous_month_shift(shift_df):
+    def _cleaning_previous_month_shift(shift_df, former_name_map=None):
         """
         列名を整形する
         前月シフトのDataFrameを受け取り、列名を整形して返す。
+
+        former_name_map（旧姓→現姓）が渡された場合は、名前の正規化後に
+        旧姓を現姓へ置き換える（#70: 前月と今月で名前が違う場合の照合）。
         """
         #_load_previous_month_shiftで既に処理済みの場合は二重に列を落とさない
         if shift_df is None or shift_df.empty:
@@ -75,6 +79,26 @@ class GetPreviousData:
             name_column = "Name",
             allow_index_fallback=True
         )
+
+        if former_name_map:
+            # 旧姓で載っている行を現姓に寄せる（#70）。
+            # normalize_name_index はインデックス側だけを正規化し、Name列は
+            # 原表記（スペースあり）のままなので、両方を置き換える。
+            # Name列は正規化してから対応表を引く（利用側も正規化して照合する）
+            shift_df.index = [
+                map_former_name(name, former_name_map) for name in shift_df.index
+            ]
+            if "Name" in shift_df.columns:
+                def _rename_former(name):
+                    normalized = (
+                        normalize_staff_name(name)
+                        .removesuffix("(◎のみ)")
+                        .strip()
+                    )
+                    # 旧姓の行だけ現姓に置き換え、それ以外は原表記のまま
+                    return former_name_map.get(normalized, name)
+
+                shift_df["Name"] = [_rename_former(name) for name in shift_df["Name"]]
         
         #Name列が空の行は削除する
         shift_df = shift_df[shift_df["Name"].notna()]
@@ -232,15 +256,17 @@ class GetPreviousData:
         return all_shifts
     
     #複数ファイルからこれまでの当直回数をスタッフごとに合計
-    def _sum_previous_month_shifts(all_shifts):
+    def _sum_previous_month_shifts(all_shifts, former_name_map=None):
         if not all_shifts:
             print("前月のシフトデータが存在しません")
             return {}
-        
+
         shift_counts = {}
         for shift_df in all_shifts:
             for _, row in shift_df.iterrows():
                 name = normalize_staff_name(row['Name']).removesuffix("(◎のみ)").strip()
+                # 旧姓は現姓に寄せて同一人物として合算する（#130）
+                name = map_former_name(name, former_name_map)
                 for column in shift_df.columns[1:]:
                     if (GetPreviousData._is_int_lile(column)
                             and 1 <= int(float(str(column).strip())) <= 31
@@ -250,13 +276,15 @@ class GetPreviousData:
         return shift_counts
 
 
-    def _count_previous_months_with_two_oncalls(all_shifts):
+    def _count_previous_months_with_two_oncalls(all_shifts, former_name_map=None):
         """スタッフごとに、当直が月2回だった過去月数を数える。"""
         two_oncall_month_counts = {}
         for shift_df in all_shifts:
             monthly_counts = {}
             for _, row in shift_df.iterrows():
                 name = normalize_staff_name(row['Name']).removesuffix("(◎のみ)").strip()
+                # 旧姓は現姓に寄せて同一人物として数える（#130）
+                name = map_former_name(name, former_name_map)
                 monthly_counts[name] = monthly_counts.get(name, 0) + sum(
                     1
                     for column in shift_df.columns[1:]
@@ -274,18 +302,20 @@ class GetPreviousData:
         return two_oncall_month_counts
 
 
-    def _count_oncall_by_staff(shift_df, day_columns):
+    def _count_oncall_by_staff(shift_df, day_columns, former_name_map=None):
         """単月シフト表の◎をスタッフ別に数える。"""
         counts = {}
         for _, row in shift_df.iterrows():
             name = normalize_staff_name(row['Name']).removesuffix("(◎のみ)").strip()
+            # 旧姓は現姓に寄せて同一人物として数える（#130）
+            name = map_former_name(name, former_name_map)
             count = sum(1 for column in day_columns if is_oncall_mark(row[column]))
             if count:
                 counts[name] = counts.get(name, 0) + count
         print(f"前月の当直回数: {counts}")
         return counts
 
-    def _load_previous_month_shift():
+    def _load_previous_month_shift(former_name_map=None):
         shift_path = tkinter.filedialog.askopenfilename(
             title = "前月シフトファイルを選択してください",
             initialdir=iDir,
@@ -324,7 +354,7 @@ class GetPreviousData:
         #day_columnsの更新
         day_columns = [c for c in shift_df.columns if GetPreviousData._is_int_lile(c)]
         print(f"更新後のday_columns: {day_columns}")
-        previous_month_oncall_counts = GetPreviousData._count_oncall_by_staff(shift_df, day_columns)
+        previous_month_oncall_counts = GetPreviousData._count_oncall_by_staff(shift_df, day_columns, former_name_map)
         #sections.pyを使用してフロアを数字に変換 
         
         for offset_day in range(-1,-8,-1):#過去8日間を対象

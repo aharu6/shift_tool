@@ -66,6 +66,9 @@ SCHEMA_VERSION = 1
 #
 # 【列の意味メモ】
 #   Name         : 氏名（姓名の間は全角スペース）。スタッフの識別子
+#   旧姓         : 結婚等で名字が変わった場合の旧姓（#130・#70）。
+#                  過去のシフト表に旧姓で載っている人を現姓と同一人物として
+#                  集計・照合するために使う。変更が無ければ None
 #   表示名       : 出勤表などでの短い表示名（名字のみ等）
 #   同期変数     : 前月データ引き継ぎ用の数値（未設定なら None）
 #   当直         : 当直に入るかどうか
@@ -81,6 +84,7 @@ SCHEMA_VERSION = 1
 #   日曜出勤     : 日曜・祝日に出勤するかどうか
 COLUMNS = [
     {"name": "Name", "type": "str", "optional": False},
+    {"name": "旧姓", "type": "str", "optional": True},
     {"name": "表示名", "type": "str", "optional": True},
     {"name": "同期変数", "type": "int", "optional": True},
     {"name": "当直", "type": "bool", "optional": False},

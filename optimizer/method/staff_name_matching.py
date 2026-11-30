@@ -94,3 +94,34 @@ def normalize_name_list(values):
         if name:
             normalized.append(name)
     return normalized
+
+
+def build_former_name_map(staff_df):
+    """スタッフ条件の「旧姓」列から、旧姓→現姓の対応表を作る（#130・#70）。
+
+    結婚などで名字が変わったスタッフは、過去のシフト表には旧姓で載って
+    いるため、そのままでは別人として集計・照合されてしまう。スタッフ条件
+    （マスター）の「旧姓」列に旧姓を登録しておくと、この対応表を使って
+    読み込み側で現姓に寄せられる。
+
+    - キー・値とも normalize_staff_name で正規化する（過去ファイル側の
+      名前も同じ正規化を通してから照合するため）
+    - 「旧姓」列が無い・空のスタッフ条件では空の対応表を返す
+    - 旧姓が現姓と同一、または空の行は対応表に入れない
+    """
+    if staff_df is None or "旧姓" not in getattr(staff_df, "columns", []):
+        return {}
+    former_map = {}
+    for _, row in staff_df.iterrows():
+        current = normalize_staff_name(row.get("Name"))
+        former = normalize_staff_name(row.get("旧姓"))
+        if current and former and former != current:
+            former_map[former] = current
+    return former_map
+
+
+def map_former_name(name, former_map):
+    """名前が旧姓なら現姓に変換して返す。対応が無ければそのまま返す。"""
+    if not former_map:
+        return name
+    return former_map.get(name, name)
