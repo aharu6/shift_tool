@@ -40,6 +40,21 @@ class WeeklyPlacementOptimizer(BaseConstraint):
                     and section not in {12, 13, 18, 19, 21, 22, 24, 27}
                 ]
 
+                # 日曜日は課長（セクション25に配置可能なスタッフ）を
+                # 専属業務に配置しない（#38）。出勤していても専属業務は割り当てず、
+                # 下の「1日1つ割り当てる」制約の対象からも外す。
+                # ただし当日に出勤希望（出・AM出・PM出）がある場合は
+                # 通常どおり配置可能とする（本人の追加指示 2026-11-30）
+                is_sunday_manager = (
+                    self._get_weekday(day) == 6
+                    and 25 in eligible_sections
+                    and not self._hope_matches(
+                        self._get_hope_value(staff, day, default=7), {1, 9, 10}
+                    )
+                )
+                if is_sunday_manager:
+                    eligible_sections = []
+
                 if self._get_weekday(day) == 6 or self._is_holiday(day):
                     if 26 in eligible_sections:
                         eligible_sections = [26]
@@ -77,7 +92,10 @@ class WeeklyPlacementOptimizer(BaseConstraint):
                     if (staff,day,section) in self.shifts
                 ]
                 
-                self.model.Add(sum(assignment_vars) == int(is_assignment_day))
+                self.model.Add(
+                    sum(assignment_vars)
+                    == int(is_assignment_day and not is_sunday_manager)
+                )
                 
                 # 専属業務の割り当てができないセクションの変数を0に設定
                 #担当以外の専属業務が割り当てられないように
