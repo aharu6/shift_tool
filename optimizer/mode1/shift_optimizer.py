@@ -166,10 +166,31 @@ class ShiftOptimizer(BaseShiftOptimizer):
 
     @staticmethod
     def _normalize_mode1_hope(value):
+        """
+        希望セルの表記を数値ID（複合希望は要素ごとのリスト）に変換する（#111）。
+
+        複合希望は1日単位に丸めず、要素ごとに分解する:
+        - 出◎ → [1, 8]（出勤かつ当直）、出× → [1, 2]（出勤・当直不可）
+        - AM出PM指 → 9（AM出）。PMの指は get_half_day_hope 側で保持する
+        - AM有PM指・AM指PM有 → [4, 14] のように両半分の休暇種別を残す
+        - ×PM出・PM出× → [10, 2]（当直不可の×は前後どちらの表記でもよい）
+        - AM出◎ のような半日希望＋当直希望は、半日のコードに 8 を足す
+        """
         if pd.isna(value):
             return value
         value = normalize_hope_string(value)
-        half_day = parse_half_day(value)
+        # 末尾の◎は当直希望。半日希望に付いた場合（AM出◎など）は、半日部分を
+        # 変換してから当直(8)を要素として足す。出◎・◎単独は HOPE_MAPPING 側で処理
+        oncall = False
+        base = value
+        if (
+            isinstance(value, str)
+            and value.endswith("◎")
+            and parse_half_day(value[:-1]) is not None
+        ):
+            oncall = True
+            base = value[:-1]
+        half_day = parse_half_day(base)
         if half_day is None:
             return HOPE_MAPPING.get(value, value)
         states, leave = half_day
@@ -181,8 +202,11 @@ class ShiftOptimizer(BaseShiftOptimizer):
             codes = [10]
         else:
             codes = [HOPE_MAPPING[kind] for kind in leave.values()]
-        if str(value).rstrip().endswith("×"):
+        # 当直不可の×は末尾（PM出×）でも先頭（×PM出）でもよい
+        if isinstance(base, str) and (base.startswith("×") or base.endswith("×")):
             codes.append(2)
+        if oncall:
+            codes.append(8)
         return codes[0] if len(codes) == 1 else codes
 
     def register_objective_term(self, term_name, term_expr):
