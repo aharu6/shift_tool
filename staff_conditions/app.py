@@ -1,0 +1,496 @@
+r"""スタッフ条件 編集用Webアプリ（Streamlit）。
+
+【このアプリの役割】
+    スタッフ条件（staff_conditions.json）をブラウザ上の表で確認・編集するための
+    ローカルWebアプリ。issue #152「スタッフ条件をローカルWebアプリで編集できる
+    ようにする」の本体で、JSONを正式な保存形式として読み書きする。
+
+【実装済みの機能】（#152 で求められた編集機能一式）
+    - 表のセルを直接編集できる（型に合った入力欄: 真偽値はチェックボックス、
+      数値は数値入力、Sex は M/F の選択式）
+    - 行の追加・削除（表の左端の操作から行える）
+    - 列名を指定した並べ替え（未設定のセルは昇順・降順どちらでも最後に残る）
+    - 名前（Name・表示名・旧姓）やフロアでの絞り込み表示。
+      絞り込んだ状態でも編集でき、編集内容は全体の一覧へ正しく反映される
+    - 保存: スタッフ名を正規化（NFC化・空白の統一・前後の空白除去）してから
+      重複チェックを含む検証を通し、staff_conditions.json へ書き出す。
+      検証で問題があれば保存せず、理由を画面に表示する
+
+【編集の反映タイミングについて】
+    表（データエディタ）での編集は、その場では内部の一覧へ取り込まず、
+    次の操作（絞り込みの変更・並べ替え・保存・再読み込み）の直前に
+    まとめて反映する。これは、絞り込み表示中の行番号と全体の行番号の
+    対応を保ったまま、追加・削除・セル編集を正確に取り込むため。
+    そのため、編集中にブラウザを閉じると未反映の編集は失われる。
+    こまめに「ファイルに保存」を押すこと。
+
+【残りの段階（未実装）】
+    - 最適化（mode1/mode2）が JSON を直接読むための DataFrame 変換
+    - 起動時に xlsx から JSON を作り直す処理を「xlsx の方が新しいときだけ」に
+      変更する（このアプリで JSON を直接編集するようになったため、
+      無条件の作り直しをするとアプリ側の編集が上書きされてしまう）
+    - 初回起動時にスタッフ条件.xlsx から JSON を自動生成する処理
+      （変換処理自体は convert_staff_conditions.py に実装済み）
+
+【起動方法】リポジトリのルートで実行する（詳細は requirements-app.txt）。
+    .venv/bin/python -m streamlit run staff_conditions/app.py
+    ※ Windows では .venv\Scripts\python.exe に読み替える。
+
+【読み込むファイル】
+    同じフォルダの staff_conditions.json（実データ）があればそれを、
+    無ければ staff_conditions_sample.json（ダミー3名）を読み込む。
+    保存は常に staff_conditions.json へ行う（サンプル表示中に保存すると、
+    その内容で実データのファイルが作られる）。
+    実データのJSONはGit管理対象外（.gitignore 済み）。
+"""
+
+import math
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+# streamlit run では、このファイルのあるフォルダ（staff_conditions/）が
+# import の探索パスに入るため、同じフォルダのモジュールを直接 import できる。
+# リポジトリルートから実行された場合に備えて、パッケージ経由の import も試す。
+try:
+    from staff_conditions_json import (
+        COLUMNS,
+        COLUMN_NAMES,
+        load_staff_conditions,
+        normalize_name,
+        save_staff_conditions,
+    )
+except ImportError:  # pragma: no cover - 実行形態によるフォールバック
+    from staff_conditions.staff_conditions_json import (
+        COLUMNS,
+        COLUMN_NAMES,
+        load_staff_conditions,
+        normalize_name,
+        save_staff_conditions,
+    )
+
+# このファイルと同じフォルダを基準に、読み書き先のJSONを決める。
+BASE_DIR = Path(__file__).resolve().parent
+REAL_JSON_PATH = BASE_DIR / "staff_conditions.json"
+SAMPLE_JSON_PATH = BASE_DIR / "staff_conditions_sample.json"
+
+# 列名から列定義（型・任意かどうか）を引けるようにしておく。
+COLUMN_DEFS = {column["name"]: column for column in COLUMNS}
+
+# フロアでの絞り込みで見る列（主所属＋兼務）。
+FLOOR_COLUMNS = ("Floor", "Floor2", "Floor3")
+
+# 名前での絞り込みで見る列。
+NAME_COLUMNS = ("Name", "表示名", "旧姓")
+
+
+def pick_json_path() -> Path:
+    """読み込むJSONファイルのパスを返す。
+
+    実データ（staff_conditions.json）が存在すればそちらを優先し、
+    無い場合はダミーのサンプル（staff_conditions_sample.json）を返す。
+    初回起動や動作確認では、実データが無くてもサンプルで画面を確認できる。
+    """
+    if REAL_JSON_PATH.exists():
+        return REAL_JSON_PATH
+    return SAMPLE_JSON_PATH
+
+
+def _is_empty_cell(value) -> bool:
+    """エディタのセル値が「未入力」かどうかを返す。
+
+    未入力の表れ方は入力方法によって違い、None（何も入っていない）、
+    NaN（数値列の空欄が pandas 経由でこの形になる）、空文字の
+    いずれかになる。ここでまとめて判定する。
+    """
+    if value is None:
+        return True
+    if isinstance(value, float) and math.isnan(value):
+        return True
+    if isinstance(value, str) and value == "":
+        return True
+    return False
+
+
+def coerce_cell_value(column_name, value):
+    """エディタから返ったセル値を、その列の型に合わせて変換する。
+
+    変換ルール:
+        - 未入力（None・NaN・空文字）はすべて None に統一する
+        - bool列: 真偽値に変換する
+        - int列 : 整数に変換する。小数（例: 1.5）が入っていたら
+          ValueError にする（黙って切り捨てない）
+        - str列 : 文字列に変換する
+
+    エディタの値は、表示のために pandas を経由する関係で、
+    数値が float（例: 29.0）になっていたりする。その吸収もここで行う。
+    """
+    column = COLUMN_DEFS[column_name]
+    if _is_empty_cell(value):
+        return None
+    if column["type"] == "bool":
+        return bool(value)
+    if column["type"] == "int":
+        if isinstance(value, str):
+            value = float(value)
+        if isinstance(value, float):
+            if not value.is_integer():
+                raise ValueError(
+                    f"{column_name} は整数で入力してください: {value}"
+                )
+            return int(value)
+        return int(value)
+    return str(value)
+
+
+def build_record(cell_values):
+    """エディタの1行分（列名→値の辞書）から、列がそろったレコードを作る。
+
+    行の追加で作られた行は、触っていない列が辞書に含まれないことが
+    あるため、不足する列は None（未設定）で埋める。
+    """
+    return {
+        name: coerce_cell_value(name, cell_values.get(name))
+        for name in COLUMN_NAMES
+    }
+
+
+def apply_editor_changes(records, view_indices, changes):
+    """データエディタの変更情報を、レコード一覧へ反映して返す。
+
+    引数:
+        records: 現在のレコード一覧（全体）。
+        view_indices: エディタに表示していた行が、全体の何番目かを
+            示す番号のリスト。絞り込み表示中は全体の一部だけが
+            表示されるため、この対応表がないと編集先を取り違える。
+        changes: st.session_state[エディタのキー] に入っている変更情報。
+            {"edited_rows": {表示行番号: {列名: 値}},
+             "added_rows": [{列名: 値, ...}],
+             "deleted_rows": [表示行番号, ...]} の形。
+
+    戻り値: 反映後の新しいレコード一覧。引数の records 自体は変更しない。
+
+    反映の考え方:
+        - 削除: 表示行番号→全体の番号に直して、そのレコードを除く
+        - セル編集: 該当レコードのその列だけを、型変換した値で置き換える
+        - 追加: 末尾に新しいレコードとして足す
+    """
+    deleted = {
+        view_indices[int(position)]
+        for position in changes.get("deleted_rows", [])
+    }
+    edited = {}
+    for position, cells in changes.get("edited_rows", {}).items():
+        position = int(position)
+        if position < len(view_indices):
+            edited[view_indices[position]] = cells
+
+    result = []
+    for index, record in enumerate(records):
+        if index in deleted:
+            continue
+        if index in edited:
+            record = dict(record)
+            for column_name, value in edited[index].items():
+                record[column_name] = coerce_cell_value(column_name, value)
+        result.append(record)
+    for added in changes.get("added_rows", []):
+        result.append(build_record(added))
+    return result
+
+
+def filter_indices(records, keyword, floor):
+    """絞り込み条件に合うレコードの番号（全体での位置）一覧を返す。
+
+    - keyword: Name・表示名・旧姓のいずれかに含まれる文字列で絞る。
+      空なら絞らない
+    - floor: Floor・Floor2・Floor3 のいずれかが一致する行に絞る。
+      "すべて" なら絞らない
+    """
+    keyword = (keyword or "").strip()
+    result = []
+    for index, record in enumerate(records):
+        if floor and floor != "すべて":
+            floors = [record.get(name) for name in FLOOR_COLUMNS]
+            if floor not in floors:
+                continue
+        if keyword:
+            names = [record.get(name) or "" for name in NAME_COLUMNS]
+            if not any(keyword in name for name in names):
+                continue
+        result.append(index)
+    return result
+
+
+def sort_records(records, column_name, ascending):
+    """指定した列の値でレコード一覧を並べ替えて返す。
+
+    未設定（None）のレコードは、昇順・降順のどちらでも最後に残す
+    （「未設定かどうか」ではなく値の大小で並べたいため）。
+    同じ値同士の順序は元の並びを保つ（安定ソート）。
+    """
+    with_value = [r for r in records if r.get(column_name) is not None]
+    without_value = [r for r in records if r.get(column_name) is None]
+    with_value.sort(
+        key=lambda r: r[column_name], reverse=not ascending
+    )
+    return with_value + without_value
+
+
+def prepare_records_for_save(records):
+    """保存用にレコード一覧を整えて返す。
+
+    スタッフ名（Name）を normalize_name で正規化する（#152の方針:
+    保存時に正規化してから重複チェックする）。正規化そのものは
+    staff_conditions_json.normalize_name が行い、重複チェックは
+    保存処理（save_staff_conditions 内の検証）が正規化後の名前で行う。
+    """
+    prepared = []
+    for record in records:
+        record = dict(record)
+        if isinstance(record.get("Name"), str):
+            record["Name"] = normalize_name(record["Name"])
+        prepared.append(record)
+    return prepared
+
+
+def records_to_frame(records):
+    """レコード一覧を、エディタ表示用の DataFrame に変換する。
+
+    列の並びは COLUMN_NAMES（スタッフ条件の正式な列定義の順）にそろえる。
+    """
+    return pd.DataFrame(records, columns=COLUMN_NAMES)
+
+
+def build_column_config():
+    """データエディタの列ごとの入力欄設定を作る。
+
+    列の型に合わせて、真偽値はチェックボックス、数値は数値入力、
+    Sex は M/F の選択式、それ以外は文字列入力にする。
+    型と違う値（例: 数値列への文字入力）が入りにくくなる。
+    """
+    config = {}
+    for column in COLUMNS:
+        name = column["name"]
+        if column["type"] == "bool":
+            config[name] = st.column_config.CheckboxColumn(name)
+        elif column["type"] == "int":
+            config[name] = st.column_config.NumberColumn(
+                name, format="%d", step=1
+            )
+        elif name == "Sex":
+            config[name] = st.column_config.SelectboxColumn(
+                name, options=["M", "F"]
+            )
+        else:
+            config[name] = st.column_config.TextColumn(name)
+    return config
+
+
+def _init_session() -> None:
+    """初回だけ、JSONを読み込んでセッションに初期値を入れる。"""
+    if "records" in st.session_state:
+        return
+    json_path = pick_json_path()
+    st.session_state["source_name"] = json_path.name
+    st.session_state["load_error"] = None
+    try:
+        st.session_state["records"] = load_staff_conditions(json_path)
+    except Exception as exc:  # 検証エラーの内容を画面に出すため保持する
+        st.session_state["records"] = []
+        st.session_state["load_error"] = str(exc)
+    st.session_state["editor_nonce"] = 0
+    st.session_state["editor_key"] = None
+    st.session_state["editor_view"] = []
+    st.session_state["editor_sig"] = None
+
+
+def _pending_changes():
+    """エディタに未反映の変更があれば、その変更情報を返す。なければ None。"""
+    key = st.session_state.get("editor_key")
+    if not key:
+        return None
+    state = st.session_state.get(key)
+    if not state:
+        return None
+    if (
+        state.get("edited_rows")
+        or state.get("added_rows")
+        or state.get("deleted_rows")
+    ):
+        return state
+    return None
+
+
+def _reset_editor() -> None:
+    """エディタの状態を破棄し、次回は今の一覧から作り直すようにする。
+
+    エディタのキー（nonce付き）を変えることで、Streamlit に
+    「別物の表」として扱わせ、古い変更情報が残らないようにする。
+    """
+    key = st.session_state.get("editor_key")
+    if key and key in st.session_state:
+        del st.session_state[key]
+    st.session_state["editor_nonce"] += 1
+    st.session_state["editor_key"] = None
+    st.session_state["editor_view"] = []
+    st.session_state["editor_sig"] = None
+
+
+def _apply_pending() -> None:
+    """エディタの未反映の変更があれば、一覧へ取り込んでエディタを作り直す。"""
+    changes = _pending_changes()
+    if changes is None:
+        return
+    st.session_state["records"] = apply_editor_changes(
+        st.session_state["records"],
+        st.session_state["editor_view"],
+        changes,
+    )
+    _reset_editor()
+
+
+def main() -> None:
+    """アプリの画面を構築するメイン処理。
+
+    処理の流れ:
+        1. 初回はJSONを読み込む（実データ優先、無ければサンプル）
+        2. 絞り込み・並べ替え・保存・再読み込みの操作欄を出す。
+           絞り込み条件が前回の表示と変わっていたら、その前に
+           未反映の編集を一覧へ取り込む（編集先の取り違え防止）
+        3. 絞り込み結果をデータエディタで表示する（編集・追加・削除可）
+        4. 表示した行と全体の行の対応をセッションに覚えておき、
+           次回の反映で使う
+    """
+    st.set_page_config(page_title="スタッフ条件エディタ", layout="wide")
+    st.title("スタッフ条件エディタ")
+
+    _init_session()
+    if st.session_state["load_error"]:
+        st.error(
+            "スタッフ条件JSONの読み込みに失敗しました: "
+            f"{st.session_state['load_error']}"
+        )
+        return
+
+    if st.session_state["source_name"] == SAMPLE_JSON_PATH.name:
+        st.caption(
+            "読み込み中のファイル: "
+            f"{st.session_state['source_name']}（ダミーデータ）。"
+            "保存すると staff_conditions.json として書き出されます"
+        )
+    else:
+        st.caption(
+            f"読み込み中のファイル: {st.session_state['source_name']}"
+        )
+
+    records = st.session_state["records"]
+
+    # --- 絞り込みの操作欄 ---
+    filter_col, floor_col = st.columns(2)
+    with filter_col:
+        keyword = st.text_input(
+            "名前で絞り込み（Name・表示名・旧姓）", key="filter_keyword"
+        )
+    floor_options = ["すべて"] + sorted(
+        {
+            record[name]
+            for record in records
+            for name in FLOOR_COLUMNS
+            if record.get(name)
+        }
+    )
+    with floor_col:
+        floor = st.selectbox(
+            "フロアで絞り込み", floor_options, key="filter_floor"
+        )
+
+    # 絞り込み条件が変わっていたら、未反映の編集を先に取り込む。
+    # （条件が変わると表示行と全体の対応がずれるため）
+    sig = (keyword, floor)
+    if (
+        st.session_state["editor_sig"] is not None
+        and sig != st.session_state["editor_sig"]
+    ):
+        _apply_pending()
+        records = st.session_state["records"]
+
+    # --- 並べ替え・保存・再読み込みの操作欄 ---
+    sort_col, dir_col, button_col = st.columns([2, 1, 2])
+    with sort_col:
+        sort_column = st.selectbox(
+            "並べ替え列", COLUMN_NAMES, key="sort_column"
+        )
+    with dir_col:
+        sort_dir = st.radio(
+            "向き", ["昇順", "降順"], horizontal=True, key="sort_dir"
+        )
+    with button_col:
+        if st.button("並べ替える"):
+            _apply_pending()
+            st.session_state["records"] = sort_records(
+                st.session_state["records"],
+                sort_column,
+                sort_dir == "昇順",
+            )
+            _reset_editor()
+            records = st.session_state["records"]
+        if st.button("ファイルに保存"):
+            _apply_pending()
+            prepared = prepare_records_for_save(st.session_state["records"])
+            try:
+                save_staff_conditions(REAL_JSON_PATH, prepared)
+            except ValueError as exc:
+                st.error(f"保存できませんでした: {exc}")
+            else:
+                st.session_state["records"] = prepared
+                st.session_state["source_name"] = REAL_JSON_PATH.name
+                _reset_editor()
+                records = prepared
+                st.success(
+                    f"{REAL_JSON_PATH.name} に保存しました"
+                    f"（{len(prepared)}名）"
+                )
+        if st.button("ファイルから再読み込み"):
+            json_path = pick_json_path()
+            try:
+                st.session_state["records"] = load_staff_conditions(json_path)
+            except Exception as exc:
+                st.error(f"再読み込みに失敗しました: {exc}")
+            else:
+                st.session_state["source_name"] = json_path.name
+                _reset_editor()
+                records = st.session_state["records"]
+                st.success(f"{json_path.name} を読み込み直しました")
+
+    # --- 表（データエディタ） ---
+    view_indices = filter_indices(records, keyword, floor)
+    st.write(
+        f"スタッフ数: {len(records)}名"
+        f"（表示中: {len(view_indices)}名）"
+    )
+    frame = records_to_frame([records[i] for i in view_indices])
+    editor_key = f"staff_editor_{st.session_state['editor_nonce']}"
+    st.data_editor(
+        frame,
+        key=editor_key,
+        num_rows="dynamic",
+        hide_index=True,
+        width="stretch",
+        column_config=build_column_config(),
+    )
+    # 次回の反映で使うため、表示中の行と全体の対応を覚えておく。
+    st.session_state["editor_key"] = editor_key
+    st.session_state["editor_view"] = view_indices
+    st.session_state["editor_sig"] = sig
+    st.caption(
+        "行の追加・削除は表の左端の操作から行えます。"
+        "編集内容は、絞り込みの変更・並べ替え・保存・再読み込みの"
+        "タイミングで一覧に反映されます（保存するまではファイルに"
+        "書き込まれません）。"
+    )
+
+
+if __name__ == "__main__":
+    main()
