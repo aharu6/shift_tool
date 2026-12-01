@@ -886,10 +886,12 @@ def test_weekly_excel_palliative_times_and_nst(tmp_path):
     assert len(files) == 1
     sheet = pd.read_excel(files[0], index_col=0)
     assert "AMA" in sheet.loc["調剤室", "06/01 (月曜日)"]
-    assert "PMA" in sheet.loc["その他", "06/01 (月曜日)"]
+    # #212: 「その他」行は廃止され、各セクションが独立した行に表示される
+    assert "その他" not in sheet.index
+    assert "PMA" in sheet.loc["緩和回診", "06/01 (月曜日)"]
     assert "PMB ◎" in sheet.loc["4階", "06/04 (木曜日)"]
-    assert "AMB ◎" in sheet.loc["その他", "06/04 (木曜日)"]
-    assert "NST回診" in sheet.loc["その他", "06/04 (木曜日)"]
+    assert "AMB ◎" in sheet.loc["緩和回診", "06/04 (木曜日)"]
+    assert sheet.loc["NST回診", "06/04 (木曜日)"] == "C"
 
 
 def test_weekly_excel_saturday_chemo_ict_and_master(tmp_path):
@@ -905,9 +907,9 @@ def test_weekly_excel_saturday_chemo_ict_and_master(tmp_path):
     sheet = pd.read_excel(files[0], index_col=0)
     assert sheet.loc["調剤室", "06/06 (土曜日)"] == "AMA"
     assert sheet.loc["化療", "06/06 (土曜日)"] == "PMA"
-    assert "マスター管理" in sheet.loc["その他", "06/06 (土曜日)"]
-    assert "PMA" in sheet.loc["その他", "06/06 (土曜日)"]
-    assert "ICT回診" in sheet.loc["その他", "06/02 (火曜日)"]
+    # #212: マスター管理・ICT回診はそれぞれ独立した行に表示される
+    assert sheet.loc["マスター管理", "06/06 (土曜日)"] == "PMA"
+    assert sheet.loc["ICT回診", "06/02 (火曜日)"] == "B"
 
 
 def test_weekly_excel_saturday_admission_moves_to_dispensing_pm(tmp_path):
@@ -952,8 +954,8 @@ def test_weekly_excel_palliative_half_day_does_not_show_off_period(tmp_path):
     sheet = pd.read_excel(files[0], index_col=0)
     assert pd.isna(sheet.loc["調剤室", "06/01 (月曜日)"])
     assert pd.isna(sheet.loc["4階", "06/04 (木曜日)"])
-    assert "PMA（AM休）" in sheet.loc["その他", "06/01 (月曜日)"]
-    assert "AMB（PM休）" in sheet.loc["その他", "06/04 (木曜日)"]
+    assert "PMA（AM休）" in sheet.loc["緩和回診", "06/01 (月曜日)"]
+    assert "AMB（PM休）" in sheet.loc["緩和回診", "06/04 (木曜日)"]
 
 
 def test_weekly_excel_holiday_saturday_admission_is_unchanged(tmp_path):
@@ -988,7 +990,7 @@ def test_weekly_excel_spans_december_and_january_in_calendar_order(tmp_path):
         "01/01 (金曜日)", "01/02 (土曜日)", "01/03 (日曜日)",
     ]
     assert sheet.loc["調剤室", "12/31 (木曜日)"] == "PMC"
-    assert "ポリファーマシーチーム" in sheet.loc["その他", "01/01 (金曜日)"]
+    assert "D" in sheet.loc["ポリファーマシーチーム", "01/01 (金曜日)"]
     assert sheet.loc["化療", "01/02 (土曜日)"] == "PME"
 
 
@@ -1009,7 +1011,7 @@ def test_weekly_excel_iso_week_year_rollover(tmp_path):
     first, second = [pd.read_excel(file, index_col=0) for file in files]
     assert list(first.columns) == ["12/30 (日曜日)"]
     assert list(second.columns) == ["12/31 (月曜日)", "01/01 (火曜日)"]
-    assert "C" in second.loc["その他", "01/01 (火曜日)"]
+    assert "C" in second.loc["ポリファーマシーチーム", "01/01 (火曜日)"]
 
 
 @pytest.mark.parametrize("day", [0, 1.5, 35, None])
