@@ -434,16 +434,32 @@ class WorkConstraints(BaseConstraint):
         print(f"\n===== 指定休診断 (offrequest_day={self.offrequest_day}) =====")
         conflicts = {}
         error_messages = []
+        # スタッフ単位の判定理由（#120）: 配置不足レポート（#156）の
+        # 「スタッフ判定理由」シート用に、対象外のスタッフも含めて
+        # 全員分の判定内容を構造化して残す。
+        self.offrequest_reason_rows = []
         for staff in self.staff.index:
             if self.staff.loc[staff, '休職']:
+                self.offrequest_reason_rows.append({
+                    "スタッフ名": staff, "項目": "指定休",
+                    "内容": "休職のため指定休の対象外",
+                })
                 continue
             if 16 in self.get_eligible_sections.get(staff, []):
+                self.offrequest_reason_rows.append({
+                    "スタッフ名": staff, "項目": "指定休",
+                    "内容": "外来のため指定休の対象外",
+                })
                 continue
             # 育休・産休の扱い（#155）: 育休・産休の日を除いた日だけを集計する。
             # 月全体が休業の場合は対象外
             has_leave = self._has_leave_request_in_month(staff)
             period_days = self._offrequest_count_days(staff)
             if has_leave and not period_days:
+                self.offrequest_reason_rows.append({
+                    "スタッフ名": staff, "項目": "指定休",
+                    "内容": "月全体が育休・産休のため指定休の対象外",
+                })
                 continue
 
             fixed_days = self._fixed_counted_off_days(staff, period_days)
@@ -468,6 +484,22 @@ class WorkConstraints(BaseConstraint):
                 if has_leave
                 else ""
             )
+            if has_leave:
+                reason_text = (
+                    f"育休・産休の日を除いた{len(period_days)}日を集計し"
+                    f"上限{self.offrequest_day:g}日を適用。"
+                    f"当月指定休={len(designated_days) + half_units / 2:g}日"
+                    f"（確定休み{fixed_total:g}日）"
+                )
+            else:
+                reason_text = (
+                    f"上限{self.offrequest_day:g}日を適用。"
+                    f"確定休み{fixed_total:g}日"
+                    f"（希望の指{len(designated_days)}日）"
+                )
+            self.offrequest_reason_rows.append({
+                "スタッフ名": staff, "項目": "指定休", "内容": reason_text,
+            })
             print(
                 f"[指定休診断] {staff}: 確定休み={fixed_total:g}日 "
                 f"(希望の指={len(designated_days)}日) / 上限={self.offrequest_day}日"

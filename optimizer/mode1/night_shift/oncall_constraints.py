@@ -2119,6 +2119,9 @@ class OncallConstraints(BaseConstraint):
         """
         gairai_section_id = 16
         penalties = []
+        # スタッフ単位の判定理由（#120）: 目標回数を設定したスタッフについて、
+        # 配置不足レポート（#156）の「スタッフ判定理由」シート用に残す。
+        self.oncall_balance_reason_rows = []
         previous_month_counts = getattr(self.optimizer, 'previous_month_oncall_counts', {})
         for staff, monthly_count in self.monthly_oncall_counts.items():
             if bool(self.staff.loc[staff, '主任以上']):
@@ -2136,6 +2139,14 @@ class OncallConstraints(BaseConstraint):
                 target_count = 1
             else:
                 continue
+
+            self.oncall_balance_reason_rows.append({
+                "スタッフ名": staff, "項目": "当直",
+                "内容": (
+                    f"前月当直{previous_count}回のため"
+                    f"今月の目標{target_count}回"
+                ),
+            })
 
             penalty = self.model.NewIntVar(
                 0,

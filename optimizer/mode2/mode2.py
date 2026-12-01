@@ -371,13 +371,24 @@ class Mode2Optimizer:
         weekly_dir.mkdir(parents=True, exist_ok=True)#なければディレクトリを作成する
         # 配置不足があれば週間予定表に合わせてレポートを出力する（#156）
         shortage_rows = build_staffing_shortage_rows(optimizer, solver)
+        # mode1が保存したスタッフ判定理由（#120）があれば読み込み、
+        # 同じレポートに「スタッフ判定理由」シートとして追加する
+        reason_rows = []
+        reasons_path = Path("result") / f"staff_reasons_{year}_{month:02d}.csv"
+        if reasons_path.exists():
+            reason_rows = pd.read_csv(reasons_path).to_dict("records")
         report_file = CalendarCreator.mk_staffing_shortage_report(
-            shortage_rows, year, month, weekly_dir
+            shortage_rows, year, month, weekly_dir, reason_rows=reason_rows
         )
-        if report_file is not None:
+        if report_file is not None and shortage_rows:
             print(
                 f"⚠️ 配置不足が{len(shortage_rows)}件あります。"
                 f"レポートを出力しました: {report_file}"
+            )
+        elif report_file is not None:
+            print(
+                "配置不足はありませんでした。"
+                f"スタッフ判定理由を出力しました: {report_file}"
             )
         else:
             print("配置不足はありませんでした")
