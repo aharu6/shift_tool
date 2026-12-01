@@ -19,84 +19,116 @@ class WeeklyPlacementOptimizer(BaseConstraint):
         
     #専属業務を1日１つ割り当てる
     def apply_exclusive_assignment(self):
+        """専属業務を1日1つ割り当てる。
+
+        - 通常の出勤日は、割り当て可能な実配置セクションの中から
+          ちょうど1つを割り当てる。研修（28）・学会（29）は全員に
+          割り当て可能として登録されているため、配置先のない
+          出勤者の置き場になっていたので、通常日の割り当て先からは
+          除外する。
+        - 研修・学会希望の日は、そのセクション自体を専属業務として
+          必ず割り当てる。mode2 では研修・学会の日を休み扱いとして
+          きたため、希望者は週間予定表のどこにも表示されなかった。
+          希望がある場合は曜日・祝日・ポリファーマシー等の
+          絞り込みの対象外とする。配置人数の目標には数えない
+          （人数目標は実配置セクションにのみ設定されている）。
+        """
         placement_sections = [
             section
             for section in self.primary_sections
             if section not in {0,17}
         ]
-        
+
         porifa_members = set(
             self.staff.index[self.staff["ポリファーマシーチーム"]]
         )
-        
+
         for staff in self.staff.index:
             for day in range(1, self.days + 1):
                 is_assignment_day = self.optimizer.get_attendance_status(staff, day)
-                
-                eligible_sections = [
-                    section
-                    for section in self.get_eligible_sections.get(staff,[])
-                    if section in placement_sections
-                    and section not in {12, 13, 18, 19, 21, 22, 24, 27}
-                ]
 
-                # 日曜日は課長（セクション25に配置可能なスタッフ）を
-                # 専属業務に配置しない（#38）。出勤していても専属業務は割り当てず、
-                # 下の「1日1つ割り当てる」制約の対象からも外す。
-                # ただし当日に出勤希望（出・AM出・PM出）がある場合は
-                # 通常どおり配置可能とする（本人の追加指示 2026-11-30）
-                is_sunday_manager = (
-                    self._get_weekday(day) == 6
-                    and 25 in eligible_sections
-                    and not self._hope_matches(
-                        self._get_hope_value(staff, day, default=7), {1, 9, 10}
-                    )
-                )
-                if is_sunday_manager:
-                    eligible_sections = []
+                # 当日の希望が研修（コード6）・学会（コード11）なら、
+                # そのセクションを専属業務とする
+                hope_value = self._get_hope_value(staff, day, default=7)
+                if self._hope_matches(hope_value, {6}):
+                    training_section = 28  # 研修
+                elif self._hope_matches(hope_value, {11}):
+                    training_section = 29  # 学会
+                else:
+                    training_section = None
 
-                if self._get_weekday(day) == 6 or self._is_holiday(day):
-                    if 26 in eligible_sections:
-                        eligible_sections = [26]
-                    elif 25 in eligible_sections:
-                        eligible_sections = [25]
-                    elif 1 in eligible_sections:
-                        eligible_sections = [1]
-                    else:
-                        eligible_sections = [
-                            section for section in eligible_sections
-                            if section in {3, 4, 5, 6, 7, 8, 9, 14, 16}
-                        ]
-                
-                if day==self.optimizer.porifa_tuesday:
-                    if staff in porifa_members:
-                        eligible_sections = [
-                            section for section in eligible_sections if section == 11
-                        ]
-                    else:
-                        eligible_sections = [
-                            section for section in eligible_sections if section !=11
-                        ]
+                if training_section is not None:
+                    eligible_sections = [training_section]
+                    is_sunday_manager = False
                 else:
                     eligible_sections = [
-                        section for section in eligible_sections if section != 11
+                        section
+                        for section in self.get_eligible_sections.get(staff,[])
+                        if section in placement_sections
+                        and section not in {12, 13, 18, 19, 21, 22, 24, 27}
+                        and section not in {28, 29}
                     ]
-                if self._get_weekday(day) == 5 and not self._is_holiday(day):
-                    eligible_sections = [
-                        section for section in eligible_sections if section != 9
-                    ]
-                        
+
+                    # 日曜日は課長（セクション25に配置可能なスタッフ）を
+                    # 専属業務に配置しない（#38）。出勤していても専属業務は割り当てず、
+                    # 下の「1日1つ割り当てる」制約の対象からも外す。
+                    # ただし当日に出勤希望（出・AM出・PM出）がある場合は
+                    # 通常どおり配置可能とする（本人の追加指示 2026-11-30）
+                    is_sunday_manager = (
+                        self._get_weekday(day) == 6
+                        and 25 in eligible_sections
+                        and not self._hope_matches(
+                            self._get_hope_value(staff, day, default=7), {1, 9, 10}
+                        )
+                    )
+                    if is_sunday_manager:
+                        eligible_sections = []
+
+                    if self._get_weekday(day) == 6 or self._is_holiday(day):
+                        if 26 in eligible_sections:
+                            eligible_sections = [26]
+                        elif 25 in eligible_sections:
+                            eligible_sections = [25]
+                        elif 1 in eligible_sections:
+                            eligible_sections = [1]
+                        else:
+                            eligible_sections = [
+                                section for section in eligible_sections
+                                if section in {3, 4, 5, 6, 7, 8, 9, 14, 16}
+                            ]
+
+                    if day==self.optimizer.porifa_tuesday:
+                        if staff in porifa_members:
+                            eligible_sections = [
+                                section for section in eligible_sections if section == 11
+                            ]
+                        else:
+                            eligible_sections = [
+                                section for section in eligible_sections if section !=11
+                            ]
+                    else:
+                        eligible_sections = [
+                            section for section in eligible_sections if section != 11
+                        ]
+                    if self._get_weekday(day) == 5 and not self._is_holiday(day):
+                        eligible_sections = [
+                            section for section in eligible_sections if section != 9
+                        ]
+
                 assignment_vars = [
                     self.shifts[(staff,day,section)]
                     for section in eligible_sections
                     if (staff,day,section) in self.shifts
                 ]
-                
+
                 self.model.Add(
                     sum(assignment_vars)
-                    == int(is_assignment_day and not is_sunday_manager)
+                    == int(
+                        (is_assignment_day or training_section is not None)
+                        and not is_sunday_manager
+                    )
                 )
-                
+
                 # 専属業務の割り当てができないセクションの変数を0に設定
                 #担当以外の専属業務が割り当てられないように
                 eligible_sections_set = set(eligible_sections)
