@@ -22,6 +22,7 @@ from staff_conditions.app import (
     build_record,
     coerce_cell_value,
     filter_indices,
+    month_options,
     prepare_records_for_save,
     sort_records,
 )
@@ -149,6 +150,46 @@ def test_filter_combines_keyword_and_floor():
     records = dummy_staff_list()
     assert filter_indices(records, "佐藤", "調剤") == [1]
     assert filter_indices(records, "佐藤", "部長") == []
+
+
+# ---------- filter_indices（表示期間＝年月での絞り込み） ----------
+
+
+def test_filter_by_month():
+    """表示期間を選ぶと、その年月のレコードだけが表示対象になる。
+
+    ダミーデータでは山田・佐藤が 2026-12、鈴木が 2027-01。
+    """
+    records = dummy_staff_list()
+    assert filter_indices(records, "", "すべて", "2026-12") == [0, 1]
+    assert filter_indices(records, "", "すべて", "2027-01") == [2]
+    assert filter_indices(records, "", "すべて", "すべて") == [0, 1, 2]
+    # 既定値（引数なし）は全月表示。
+    assert filter_indices(records, "", "すべて") == [0, 1, 2]
+
+
+def test_filter_by_month_unset():
+    """年月の未設定レコードだけを表示する選択肢（"未設定"）も使える。"""
+    records = dummy_staff_list()
+    records[0]["年月"] = None
+    assert filter_indices(records, "", "すべて", "未設定") == [0]
+    assert filter_indices(records, "", "すべて", "2026-12") == [1]
+
+
+def test_filter_combines_month_and_keyword():
+    records = dummy_staff_list()
+    assert filter_indices(records, "山田", "すべて", "2026-12") == [0]
+    assert filter_indices(records, "山田", "すべて", "2027-01") == []
+
+
+def test_month_options_lists_months_in_order():
+    """選択肢は「すべて」→年月（時系列順）→「未設定」（あれば）の順。"""
+    records = dummy_staff_list()
+    assert month_options(records) == ["すべて", "2026-12", "2027-01"]
+    records[0]["年月"] = None
+    assert month_options(records) == [
+        "すべて", "2026-12", "2027-01", "未設定",
+    ]
 
 
 # ---------- sort_records（並べ替え） ----------

@@ -23,19 +23,31 @@ JSON であれば:
 
 【JSON ファイルの形式】
     {
-      "version": 1,
+      "version": 2,
       "staff": [
-        {"Name": "山田　太郎", "表示名": "山田", "当直": false, ...},
+        {"年月": "2026-12", "Name": "山田　太郎", "表示名": "山田",
+         "当直": false, ...},
         ...
       ]
     }
-- "version" は形式の版数。形式を変更したら版数を上げ、古い版数の
-  ファイルは読み込み時にエラーにすることで、静かなデータ破壊を防ぐ
+- "version" は形式の版数。形式を変更したら版数を上げる
 - "staff" はスタッフ1名を1つの辞書（オブジェクト）とするリスト。
   各辞書のキー（列）は下記の COLUMNS 定義と過不足なく一致させる
 - 空データ（スタッフ0名）のファイルは、変換モジュール
   （convert_staff_conditions.py）が "columns" キーを追加して列名だけを
   記録することがある。読み込み側は "columns" キーがあっても無視する
+
+【年月と「1ファイルで全月を管理する」方針】（2026-12-01 決定）
+    バージョン2で、各レコードに「年月」列（"2026-12" のような文字列）
+    を追加した。スタッフ条件は月ごとにファイルへ分けるのではなく、
+    1つの JSON ファイルに全月分のレコードを入れて管理する。
+    編集アプリ（app.py）は年月で表示期間を切り替えて使う。
+- 同じスタッフが月ごとに別のレコードとして存在してよい。
+  そのため名前の重複チェックは「名前＋年月」の組み合わせで行う
+- 年月が未設定（None）のレコードも許す（xlsx から取り込んだ直後など）。
+  未設定同士では、同じ名前は従来どおり重複として扱う
+- バージョン1のファイル（年月列が無い）は、読み込み時に年月=None を
+  補って取り込む（移行）。保存するとバージョン2で書き出される
 
 【名前の正規化について】
 保存・検証の前に、スタッフ名は normalize_name() で正規化する。
@@ -53,11 +65,17 @@ import re
 import unicodedata
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+# 年月の書式（"2026-12"）。月は 01〜12 の2桁にそろえることで、
+# 文字列のまま並べ替えれば時系列順になる。
+YEAR_MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 # スタッフ条件の列定義。
 #
 # 現行のスタッフ条件.xlsx（実ファイル）の列名と並び順に合わせている。
+# ただし先頭の「年月」だけは JSON 専用の列で、xlsx には存在しない
+# （xlsx から取り込むときは未設定（None）で補完される）。
 # 各列は次の情報を持つ:
 #   name     : 列名（xlsx の見出し・JSON のキーと一致させる）
 #   type     : "str"（文字列） / "bool"（真偽値） / "int"（整数）
@@ -65,6 +83,9 @@ SCHEMA_VERSION = 1
 #              False の列が None のレコードは検証エラーになる。
 #
 # 【列の意味メモ】
+#   年月         : そのレコードが対象とする月（"2026-12" 形式の文字列）。
+#                  JSON 専用の列（xlsx には無い）。1ファイルに全月分の
+#                  レコードを入れて管理するための列で、未設定（None）も許す
 #   Name         : 氏名（姓名の間は全角スペース）。スタッフの識別子
 #   旧姓         : 結婚等で名字が変わった場合の旧姓（#130・#70）。
 #                  過去のシフト表に旧姓で載っている人を現姓と同一人物として
@@ -83,6 +104,7 @@ SCHEMA_VERSION = 1
 #   RI優先度     : RI 担当の優先度（数値。未設定なら None）
 #   日曜出勤     : 日曜・祝日に出勤するかどうか
 COLUMNS = [
+    {"name": "年月", "type": "str", "optional": True},
     {"name": "Name", "type": "str", "optional": False},
     {"name": "旧姓", "type": "str", "optional": True},
     {"name": "表示名", "type": "str", "optional": True},
@@ -143,15 +165,17 @@ def validate_staff_list(staff_list):
     - 各レコードの列が COLUMNS と過不足なく一致すること
       （列が足りない・未知の列がある場合はエラー）
     - optional でない列が None になっていないこと
-    - 正規化後のスタッフ名が重複していないこと
-      （表記ゆれだけが違う同名も重複として検出する）
+    - 年月が設定されている場合は "2026-12" の書式であること
+    - 「正規化後のスタッフ名＋年月」の組み合わせが重複していないこと
+      （表記ゆれだけが違う同名も重複として検出する。
+      年月が違えば同じ名前でも別レコードとして許す）
 
     保存時（save_staff_conditions）と読み込み時
     （load_staff_conditions）の両方から呼ばれるので、手で編集した
     JSON を読み込んだ場合でも、不正なデータがそのまま使われる
     ことはない。
     """
-    seen_names = {}
+    seen_keys = {}
     for index, staff in enumerate(staff_list):
         missing = [name for name in COLUMN_NAMES if name not in staff]
         if missing:
@@ -164,13 +188,22 @@ def validate_staff_list(staff_list):
                 raise ValueError(
                     f"{index + 1}件目: {column['name']} が未設定です"
                 )
-        normalized = normalize_name(staff["Name"])
-        if normalized in seen_names:
+        year_month = staff["年月"]
+        if year_month is not None and not YEAR_MONTH_PATTERN.match(
+            str(year_month)
+        ):
+            raise ValueError(
+                f"{index + 1}件目: 年月 の書式が不正です: {year_month} "
+                "（\"2026-12\" のように西暦4桁-月2桁で入力してください）"
+            )
+        key = (normalize_name(staff["Name"]), year_month)
+        if key in seen_keys:
             raise ValueError(
                 f"スタッフ名が重複しています: {staff['Name']} "
-                f"（{seen_names[normalized] + 1}件目と正規化後に一致）"
+                f"（年月: {year_month}、"
+                f"{seen_keys[key] + 1}件目と正規化後に一致）"
             )
-        seen_names[normalized] = index
+        seen_keys[key] = index
 
 
 def save_staff_conditions(path, staff_list):
@@ -194,23 +227,48 @@ def save_staff_conditions(path, staff_list):
     return path
 
 
+def _migrate_version1(staff_list):
+    """バージョン1のレコード列を、バージョン2の形に移行して返す。
+
+    バージョン1には「年月」列が無いため、年月=None を補い、
+    キーの並びを COLUMNS の定義順にそろえる。
+    年月は後から編集アプリ等で設定する想定で、ここでは値を
+    推測して入れない（どの月のデータかはファイル名などからは
+    確実には決められないため）。
+    """
+    migrated = []
+    for staff in staff_list:
+        record = {"年月": None}
+        record.update(staff)
+        migrated.append(
+            {name: record[name] for name in COLUMN_NAMES}
+        )
+    return migrated
+
+
 def load_staff_conditions(path):
     """JSON ファイルからスタッフ一覧を読み込んで返す。
 
-    - "version" が SCHEMA_VERSION と違うファイルはエラーにする
-      （形式変更に追随していない古い・新しすぎるファイルの誤用防止）
+    - "version" が SCHEMA_VERSION（現行版）のファイルはそのまま読む
+    - バージョン1のファイルは、年月=None を補って移行してから読む
+      （_migrate_version1）。それ以外の版数はエラーにする
+      （形式変更に追随していない新しすぎるファイルの誤用防止）
     - 読み込んだ内容は validate_staff_list で検証する
     - 空データ用ファイルに付いている "columns" キーは無視する
 
     戻り値: スタッフ1名を表す辞書のリスト
     """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if data.get("version") != SCHEMA_VERSION:
+    version = data.get("version")
+    if version == 1:
+        staff_list = _migrate_version1(data["staff"])
+    elif version == SCHEMA_VERSION:
+        staff_list = data["staff"]
+    else:
         raise ValueError(
-            f"未対応のバージョンです: {data.get('version')} "
+            f"未対応のバージョンです: {version} "
             f"（対応バージョン: {SCHEMA_VERSION}）"
         )
-    staff_list = data["staff"]
     validate_staff_list(staff_list)
     return staff_list
 
@@ -223,6 +281,10 @@ def dummy_staff_list():
     - 佐藤　花子: 化療フロア所属、ポリファーマシーチーム、当直あり
     - 鈴木　一郎: 調剤フロア所属、当直月1回=True の例
       （#175 の制限対象）
+
+    年月は、複数月を1ファイルで管理する使い方の見本として、
+    山田・佐藤を 2026-12、鈴木を 2027-01 にしてある
+    （編集アプリの表示期間の切り替えを確認できる）。
 
     未指定の列は、bool 列は False、それ以外は None で埋める。
     """
@@ -238,12 +300,14 @@ def dummy_staff_list():
 
     return [
         make(
+            年月="2026-12",
             Name="山田　太郎", 表示名="山田", 同期変数=29,
             当直=False, 休職=False, Sex="M",
             Floor="部長", Floor2="医療安全・感染管理",
             主任以上=True, 医薬品安全使用WG=True,
         ),
         make(
+            年月="2026-12",
             Name="佐藤　花子", 表示名="佐藤", 同期変数=18,
             当直=True, 休職=False, Sex="F",
             Floor="化療", Floor2="調剤",
@@ -251,6 +315,7 @@ def dummy_staff_list():
             ポリファーマシーチーム=True,
         ),
         make(
+            年月="2027-01",
             Name="鈴木　一郎", 表示名="鈴木", 同期変数=None,
             当直=True, 当直月1回=True, 休職=False, Sex="M",
             Floor="調剤",
