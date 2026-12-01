@@ -5,6 +5,8 @@ import pytest
 
 from staff_conditions.convert_staff_conditions import (
     create_staff_conditions_json,
+    create_staff_conditions_json_all_months,
+    find_all_staff_conditions_xlsx,
     find_latest_staff_conditions_xlsx,
     staff_dataframe_to_records,
 )
@@ -36,7 +38,7 @@ def test_save_and_load_round_trip(tmp_path):
     save_staff_conditions(path, dummy_staff_list())
     assert load_staff_conditions(path) == dummy_staff_list()
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["version"] == 1
+    assert data["version"] == 2
     assert len(data["staff"]) == 3
 
 
@@ -45,6 +47,57 @@ def test_load_rejects_unknown_version(tmp_path):
     path.write_text('{"version": 99, "staff": []}', encoding="utf-8")
     with pytest.raises(ValueError, match="バージョン"):
         load_staff_conditions(path)
+
+
+def test_validate_allows_same_name_in_different_months():
+    """同じ名前でも年月が違えば別レコードとして許す（全月を1ファイル管理）。
+
+    ダミーの山田（2026-12）にもう1件、2027-01 の山田を足しても
+    重複エラーにならないことを確認する。
+    """
+    staff = dummy_staff_list()
+    next_month = dict(staff[0])
+    next_month["年月"] = "2027-01"
+    validate_staff_list(staff + [next_month])
+
+
+def test_validate_rejects_same_name_in_same_month():
+    """同じ名前・同じ年月の組み合わせは従来どおり重複として検出する。"""
+    staff = dummy_staff_list()
+    duplicate = dict(staff[0])
+    duplicate["表示名"] = "ヤマダ"  # 年月も名前も同じ（表示名だけ違う）
+    with pytest.raises(ValueError, match="重複"):
+        validate_staff_list(staff + [duplicate])
+
+
+def test_validate_rejects_bad_year_month_format():
+    """年月が "2026-12" の書式でないレコードはエラーにする。"""
+    staff = dummy_staff_list()
+    staff[0]["年月"] = "2026/12"
+    with pytest.raises(ValueError, match="年月"):
+        validate_staff_list(staff)
+    staff[0]["年月"] = "2026-13"
+    with pytest.raises(ValueError, match="年月"):
+        validate_staff_list(staff)
+
+
+def test_load_migrates_version1_file(tmp_path):
+    """バージョン1（年月列が無い）のファイルは、年月=None で移行して読む。"""
+    staff_v1 = [
+        {key: value for key, value in record.items() if key != "年月"}
+        for record in dummy_staff_list()
+    ]
+    path = tmp_path / "staff_conditions.json"
+    path.write_text(
+        json.dumps(
+            {"version": 1, "staff": staff_v1}, ensure_ascii=False
+        ),
+        encoding="utf-8",
+    )
+    loaded = load_staff_conditions(path)
+    assert len(loaded) == 3
+    assert all(record["年月"] is None for record in loaded)
+    assert list(loaded[0].keys()) == COLUMN_NAMES
 
 
 def _write_staff_xlsx(folder, filename, frame, header_row=0):
@@ -84,7 +137,17 @@ def test_dataframe_to_records_fills_missing_and_converts_types():
     assert record["当直"] is True
     assert record["休職"] is False  # bool列の空欄は False
     assert record["表示名"] is None  # 無い列は None で補完
+    assert record["年月"] is None  # 年月を指定しなければ未設定
     assert list(record.keys()) == COLUMN_NAMES
+
+
+def test_dataframe_to_records_sets_year_month():
+    """year_month を渡すと、全レコードの年月がその月に設定される。"""
+    frame = pd.DataFrame(
+        {"Name": ["山田　太郎"], "Floor": ["調剤"]}
+    )
+    (record,) = staff_dataframe_to_records(frame, year_month=(2026, 12))
+    assert record["年月"] == "2026-12"
 
 
 def test_create_from_xlsx(tmp_path):
@@ -101,17 +164,132 @@ def test_create_from_xlsx(tmp_path):
     )
     _write_staff_xlsx(tmp_path, "スタッフ条件_2026_12.xlsx", frame, header_row=1)
     output = tmp_path / "staff_conditions.json"
-    _, source_name, count = create_staff_conditions_json(tmp_path, output)
+    _, source_name, count, created = create_staff_conditions_json(
+        tmp_path, output
+    )
     assert source_name == "スタッフ条件_2026_12.xlsx"
     assert count == 2
-    assert len(load_staff_conditions(output)) == 2
+    assert created is True
+    records = load_staff_conditions(output)
+    assert len(records) == 2
+    # ファイル名の年月がレコードの年月に設定される。
+    assert all(record["年月"] == "2026-12" for record in records)
 
 
 def test_create_empty_when_no_xlsx(tmp_path):
     output = tmp_path / "staff_conditions.json"
-    _, source_name, count = create_staff_conditions_json(tmp_path, output)
+    _, source_name, count, created = create_staff_conditions_json(
+        tmp_path, output
+    )
     assert source_name is None
     assert count == 0
+    assert created is True
     data = json.loads(output.read_text(encoding="utf-8"))
     assert data["columns"] == COLUMN_NAMES
     assert data["staff"] == []
+
+
+def test_create_skips_regeneration_when_json_is_newer(tmp_path):
+    """既存JSONの方が xlsx より新しければ、再作成せず既存を守る。
+
+    Webアプリで編集した JSON が、main.py 起動時の再作成で
+    上書きされないことの確認（再作成ポリシー）。
+    """
+    frame = pd.DataFrame(
+        {
+            "Name": ["山田　太郎"],
+            "当直": [True],
+            "休職": [False],
+            "Sex": ["M"],
+            "Floor": ["調剤"],
+            "主任以上": [False],
+        }
+    )
+    _write_staff_xlsx(tmp_path, "スタッフ条件_2026_12.xlsx", frame)
+    output = tmp_path / "staff_conditions.json"
+    create_staff_conditions_json(tmp_path, output)
+
+    # アプリ側で編集した想定: 1名追加して保存し直す（JSONが新しくなる）。
+    records = load_staff_conditions(output)
+    added = dict(records[0])
+    added["Name"] = "佐藤　花子"
+    added["Sex"] = "F"
+    save_staff_conditions(output, records + [added])
+
+    _, source_name, count, created = create_staff_conditions_json(
+        tmp_path, output
+    )
+    assert created is False
+    assert count == 2
+    names = [r["Name"] for r in load_staff_conditions(output)]
+    assert names == ["山田　太郎", "佐藤　花子"]  # 追加した人が残っている
+
+
+def test_find_all_groups_by_month(tmp_path):
+    """年月ごとに1ファイルへまとめ、年月不明は別枠で返す。"""
+    frame = pd.DataFrame({"Name": ["A"], "Floor": ["調剤"]})
+    _write_staff_xlsx(tmp_path, "スタッフ条件_2026_11.xlsx", frame)
+    _write_staff_xlsx(tmp_path, "スタッフ条件_2026_12.xlsx", frame)
+    _write_staff_xlsx(tmp_path, "スタッフ条件.xlsx", frame)
+    by_month, undated = find_all_staff_conditions_xlsx(tmp_path)
+    assert sorted(by_month) == [(2026, 11), (2026, 12)]
+    assert [path.name for path in undated] == ["スタッフ条件.xlsx"]
+
+
+def test_create_all_months_merges_into_one_json(tmp_path):
+    """全月取り込み: 月ごとのファイルが1つのJSONにまとまる。
+
+    同じスタッフが複数月に登場しても（名前＋年月の組み合わせが
+    違えば）重複エラーにならず、各レコードに年月が付く。
+    """
+    frame = pd.DataFrame(
+        {
+            "Name": ["山田　太郎", "佐藤　花子"],
+            "当直": [True, False],
+            "休職": [False, False],
+            "Sex": ["M", "F"],
+            "Floor": ["調剤", "化療"],
+            "主任以上": [False, True],
+        }
+    )
+    _write_staff_xlsx(tmp_path, "スタッフ条件_2026_11.xlsx", frame)
+    _write_staff_xlsx(tmp_path, "スタッフ条件_2026_12.xlsx", frame)
+    _write_staff_xlsx(tmp_path, "スタッフ条件_最新.xlsx", frame)
+    output = tmp_path / "staff_conditions.json"
+    _, imported, skipped = create_staff_conditions_json_all_months(
+        tmp_path, output
+    )
+    assert imported == [
+        ("2026-11", "スタッフ条件_2026_11.xlsx", 2),
+        ("2026-12", "スタッフ条件_2026_12.xlsx", 2),
+    ]
+    assert skipped == ["スタッフ条件_最新.xlsx"]
+    records = load_staff_conditions(output)
+    assert len(records) == 4
+    assert [r["年月"] for r in records] == [
+        "2026-11", "2026-11", "2026-12", "2026-12",
+    ]
+
+
+def test_create_all_months_writes_nothing_without_candidates(tmp_path):
+    """候補が無い場合はファイルを作らない（アプリが見本表示に進める）。"""
+    output = tmp_path / "staff_conditions.json"
+    _, imported, skipped = create_staff_conditions_json_all_months(
+        tmp_path, output
+    )
+    assert imported == []
+    assert skipped == []
+    assert not output.exists()
+
+
+def test_create_all_months_skips_unreadable_file(tmp_path):
+    """読み込みに失敗したファイルは読み飛ばし、ファイルは作らない。"""
+    broken = tmp_path / "スタッフ条件_2026_12.xlsx"
+    broken.write_bytes(b"this is not an xlsx file")
+    output = tmp_path / "staff_conditions.json"
+    _, imported, skipped = create_staff_conditions_json_all_months(
+        tmp_path, output
+    )
+    assert imported == []
+    assert skipped == ["スタッフ条件_2026_12.xlsx"]
+    assert not output.exists()
