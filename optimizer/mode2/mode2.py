@@ -348,7 +348,11 @@ class Mode2Optimizer:
                     ),
                     "兼務業務": ",".join(concurrent_assignments),
                     "半休": (
-                        "AM休"
+                        # 研修（28）・学会（29）の日は終日そのセクションが
+                        # 専属業務になるため、半休扱いにしない
+                        ""
+                        if primary_assignments and primary_assignments[0] in (28, 29)
+                        else "AM休"
                         if primary_assignments
                         and not optimizer.get_period_attendance_status(staff, day, "AM")
                         else "PM休"
