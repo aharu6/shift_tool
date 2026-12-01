@@ -1,0 +1,203 @@
+"""スタッフ条件編集アプリ（staff_conditions/app.py）の部品テスト。
+
+画面（Streamlit）そのものではなく、画面から切り離せる処理
+（セル値の型変換・編集内容の反映・絞り込み・並べ替え・保存前の
+名前正規化）を検証する。画面全体の起動確認は、Streamlit の
+AppTest を使ったスモークテストで行う。
+
+編集アプリ本体のテストをここに置く理由:
+    アプリの不具合で一番困るのは「絞り込み表示中に編集したら
+    別の人のデータが書き換わった」という種類のもので、これは
+    画面ではなく反映処理（apply_editor_changes）の正しさで決まる。
+    そのため反映処理を画面から切り離して単体で検証できる形にし、
+    ここで集中的に確認する。
+"""
+
+from pathlib import Path
+
+import pytest
+
+from staff_conditions.app import (
+    apply_editor_changes,
+    build_record,
+    coerce_cell_value,
+    filter_indices,
+    prepare_records_for_save,
+    sort_records,
+)
+from staff_conditions.staff_conditions_json import (
+    COLUMN_NAMES,
+    dummy_staff_list,
+)
+
+APP_PATH = Path(__file__).resolve().parents[2] / "staff_conditions" / "app.py"
+
+
+# ---------- coerce_cell_value（セル値の型変換） ----------
+
+
+def test_coerce_empty_cells_become_none():
+    """未入力の表れ方（None・NaN・空文字）はすべて None に統一される。"""
+    assert coerce_cell_value("表示名", None) is None
+    assert coerce_cell_value("同期変数", float("nan")) is None
+    assert coerce_cell_value("Floor2", "") is None
+
+
+def test_coerce_bool_and_str():
+    assert coerce_cell_value("当直", True) is True
+    assert coerce_cell_value("当直", 0) is False
+    assert coerce_cell_value("Floor", "調剤") == "調剤"
+
+
+def test_coerce_int_from_float_and_str():
+    """pandas 経由で float（29.0）や文字列になった数値も整数に戻す。"""
+    assert coerce_cell_value("同期変数", 29.0) == 29
+    assert coerce_cell_value("RI優先度", "3") == 3
+    assert coerce_cell_value("同期変数", 29) == 29
+
+
+def test_coerce_int_rejects_fraction():
+    """整数列に小数（1.5）が入っていたら、黙って切り捨てずエラーにする。"""
+    with pytest.raises(ValueError, match="整数"):
+        coerce_cell_value("同期変数", 1.5)
+
+
+# ---------- build_record（追加行からレコードを作る） ----------
+
+
+def test_build_record_fills_missing_columns_with_none():
+    """追加行は触っていない列が欠けるため、None で埋めて列をそろえる。"""
+    record = build_record({"Name": "高橋　五郎", "当直": True, "同期変数": 7.0})
+    assert list(record.keys()) == COLUMN_NAMES
+    assert record["Name"] == "高橋　五郎"
+    assert record["当直"] is True
+    assert record["同期変数"] == 7
+    assert record["表示名"] is None
+
+
+# ---------- apply_editor_changes（編集内容の反映） ----------
+
+
+def test_apply_edit_delete_add_on_full_view():
+    """全件表示でのセル編集・行削除・行追加が正しく反映される。"""
+    records = dummy_staff_list()
+    changes = {
+        "edited_rows": {0: {"Floor": "外来"}},
+        "deleted_rows": [1],
+        "added_rows": [{"Name": "高橋　五郎", "Sex": "M", "Floor": "調剤"}],
+    }
+    result = apply_editor_changes(records, [0, 1, 2], changes)
+    assert [r["Name"] for r in result] == ["山田　太郎", "鈴木　一郎", "高橋　五郎"]
+    assert result[0]["Floor"] == "外来"
+    # 元のレコード一覧は変更されていないこと。
+    assert records[0]["Floor"] == "部長"
+    assert len(records) == 3
+
+
+def test_apply_edit_on_filtered_view_touches_only_shown_record():
+    """絞り込み表示中の編集は、表示されている本人のレコードだけを変える。
+
+    表示行番号（0始まり）と全体の行番号がずれるのが事故のもと
+    なので、view_indices 経由で正しいレコードに届くことを確認する。
+    """
+    records = dummy_staff_list()
+    changes = {"edited_rows": {0: {"当直": False}}, "deleted_rows": [], "added_rows": []}
+    # 絞り込みで3番目（鈴木）だけが表示されている状態。
+    result = apply_editor_changes(records, [2], changes)
+    assert result[2]["当直"] is False
+    assert result[0]["当直"] is False  # 山田は元々 False（変更されていない）
+    assert result[1]["当直"] is True  # 佐藤は元のまま
+
+
+def test_apply_delete_on_filtered_view():
+    """絞り込み表示中の行削除は、表示されていた行だけを消す。"""
+    records = dummy_staff_list()
+    changes = {"edited_rows": {}, "deleted_rows": [1], "added_rows": []}
+    # 1番目（山田）と3番目（鈴木）が表示され、その2行目（鈴木）を削除。
+    result = apply_editor_changes(records, [0, 2], changes)
+    assert [r["Name"] for r in result] == ["山田　太郎", "佐藤　花子"]
+
+
+def test_apply_no_changes_returns_same_content():
+    records = dummy_staff_list()
+    changes = {"edited_rows": {}, "deleted_rows": [], "added_rows": []}
+    result = apply_editor_changes(records, [0, 1, 2], changes)
+    assert result == records
+
+
+# ---------- filter_indices（絞り込み） ----------
+
+
+def test_filter_by_keyword_matches_name_display_and_former():
+    records = dummy_staff_list()
+    assert filter_indices(records, "佐藤", "すべて") == [1]
+    assert filter_indices(records, "鈴木", "すべて") == [2]
+    assert filter_indices(records, "", "すべて") == [0, 1, 2]
+
+
+def test_filter_by_floor_includes_sub_floors():
+    """フロア絞り込みは Floor だけでなく Floor2・Floor3 も見る。
+
+    ダミーデータでは調剤が、佐藤は Floor2、鈴木は Floor にある。
+    """
+    records = dummy_staff_list()
+    assert filter_indices(records, "", "調剤") == [1, 2]
+    assert filter_indices(records, "", "化療") == [1]
+
+
+def test_filter_combines_keyword_and_floor():
+    records = dummy_staff_list()
+    assert filter_indices(records, "佐藤", "調剤") == [1]
+    assert filter_indices(records, "佐藤", "部長") == []
+
+
+# ---------- sort_records（並べ替え） ----------
+
+
+def test_sort_records_puts_none_last_in_both_directions():
+    """未設定（None）は昇順・降順どちらでも最後に残る。
+
+    ダミーデータの同期変数は 山田=29, 佐藤=18, 鈴木=None。
+    """
+    records = dummy_staff_list()
+    ascending = sort_records(records, "同期変数", True)
+    assert [r["同期変数"] for r in ascending] == [18, 29, None]
+    descending = sort_records(records, "同期変数", False)
+    assert [r["同期変数"] for r in descending] == [29, 18, None]
+
+
+def test_sort_records_by_name():
+    records = dummy_staff_list()
+    result = sort_records(records, "Name", True)
+    assert [r["Name"] for r in result] == ["佐藤　花子", "山田　太郎", "鈴木　一郎"]
+
+
+# ---------- prepare_records_for_save（保存前の正規化） ----------
+
+
+def test_prepare_normalizes_name_only():
+    """保存前に Name だけが正規化される（半角スペース→全角など）。
+
+    元のレコードは変更しないこともあわせて確認する。
+    """
+    records = dummy_staff_list()
+    records[0]["Name"] = "山田 太郎"  # 半角スペース
+    prepared = prepare_records_for_save(records)
+    assert prepared[0]["Name"] == "山田　太郎"
+    assert records[0]["Name"] == "山田 太郎"
+
+
+# ---------- 画面のスモークテスト ----------
+
+
+def test_app_starts_and_shows_editor():
+    """アプリが例外なく起動し、表が表示されることだけを確認する。
+
+    読み込むJSONは、実データがあればそれ、無ければサンプルになる
+    （どちらでも読み込みは読み取り専用で、保存は行わない）。
+    """
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_file(str(APP_PATH)).run()
+    assert not app.exception
+    assert len(app.data_editor) == 1
