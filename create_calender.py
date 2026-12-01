@@ -930,22 +930,35 @@ class CalendarCreator:
         return files
 
 
-    def mk_staffing_shortage_report(shortage_rows, year: int, month: int, weekly_dir: Path):
+    def mk_staffing_shortage_report(shortage_rows, year: int, month: int, weekly_dir: Path, reason_rows=None):
         """配置不足レポートを週間予定表と同じフォルダに出力する（#156）。
 
         ``shortage_rows`` は mode2 の配置目標に対する不足を表す辞書の
         リスト（キー: 日付・曜日・フロア・時間帯・必要人数・配置人数・
-        不足数）。不足が1件以上ある場合だけ
+        不足数）。``reason_rows`` は mode1 が判定したスタッフ単位の
+        理由（キー: スタッフ名・項目・内容）で、mode1 の実行時に
+        result/staff_reasons_YYYY_MM.csv へ保存されたものを受け取り、
+        「スタッフ判定理由」シートとして同じファイルに追加する（#120）。
+
+        不足か判定理由のどちらかが1件以上ある場合だけ
         ``配置不足レポート_YYYY_MM.xlsx`` を作成してそのパスを返す。
-        不足がなければファイルは作らず None を返す（週間予定表を
-        確認する時点で不足に気づけるようにするためのレポート）。
+        どちらもなければファイルは作らず None を返す。
         """
-        if not shortage_rows:
+        reason_rows = reason_rows or []
+        if not shortage_rows and not reason_rows:
             return None
         report_file = weekly_dir / f"配置不足レポート_{year}_{month:02d}.xlsx"
-        report_df = pd.DataFrame(
-            shortage_rows,
-            columns=["日付", "曜日", "フロア", "時間帯", "必要人数", "配置人数", "不足数"],
-        )
-        report_df.to_excel(report_file, index=False)
+        with pd.ExcelWriter(report_file) as writer:
+            if shortage_rows:
+                report_df = pd.DataFrame(
+                    shortage_rows,
+                    columns=["日付", "曜日", "フロア", "時間帯", "必要人数", "配置人数", "不足数"],
+                )
+                report_df.to_excel(writer, sheet_name="配置不足", index=False)
+            if reason_rows:
+                reason_df = pd.DataFrame(
+                    reason_rows,
+                    columns=["スタッフ名", "項目", "内容"],
+                )
+                reason_df.to_excel(writer, sheet_name="スタッフ判定理由", index=False)
         return report_file

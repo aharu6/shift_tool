@@ -331,6 +331,30 @@ class Mode1Optimizer:
                 )
                 print(f"日曜・祝日出勤レポートを出力しました: {report_path}")
 
+                #スタッフ単位の判定理由（指定休・当直）を、mode2の
+                #配置不足レポート（#156）の「スタッフ判定理由」シート用に
+                #CSVで受け渡す（#120）。mode1とmode2は別々に実行されるため、
+                #結果フォルダ内のファイルを経由する。
+                reason_rows = (
+                    getattr(
+                        optimizer.work_constraints,
+                        'offrequest_reason_rows', [],
+                    )
+                    + getattr(
+                        optimizer.oncall_constraints,
+                        'oncall_balance_reason_rows', [],
+                    )
+                )
+                if reason_rows:
+                    reasons_path = (
+                        Path("result")
+                        / f"staff_reasons_{year}_{month:02d}.csv"
+                    )
+                    pd.DataFrame(
+                        reason_rows, columns=["スタッフ名", "項目", "内容"]
+                    ).to_csv(reasons_path, index=False, encoding="utf-8-sig")
+                    print(f"スタッフ判定理由を出力しました: {reasons_path}")
+
                 #専属業務の公平性を計算する スタッフ条件のFloor間にて計算する
                 #TODO:第二段階で必要かも
                 #_print_fairness_summary(df_result)
