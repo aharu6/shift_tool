@@ -723,7 +723,7 @@ class CalendarCreator:
         safety_wg_rows['専属業務'] = '医薬品安全使用WG'
         week_df = pd.concat([week_df, safety_wg_rows], ignore_index=True)
         
-        #緩和回診の午後担当を「その他」表示用の行として追加
+        #緩和回診の午後担当を「緩和回診」表示用の行として追加
         palliative_care_rows = source_df.loc[palliative_care_mask].copy()
         palliative_care_rows['専属業務'] = '緩和回診'
         palliative_care_rows['兼務業務'] = '緩和回診'
@@ -751,17 +751,6 @@ class CalendarCreator:
         week_df = pd.concat([week_df, friday_rows], ignore_index=True)
         return week_df
 
-
-    def _add_section_name(week_df:pd.DataFrame, section_name:str):
-        """データフレームの特定の行にセクション名を追加する"""
-        week_df.loc[section_name]=week_df.loc[section_name].apply(
-            lambda cell:(
-                f'{section_name}:\n{cell}'
-                if pd.notna(cell) and str(cell).strip()
-                else cell
-            )
-        )
-        return week_df
 
     def change_porifa(df_result: pd.DataFrame, year: int,month: int):
         """ポリファーマシー（火曜日）を専任に変更する"""
@@ -861,67 +850,34 @@ class CalendarCreator:
                 aggfunc=lambda x: '\n'.join(x)  # 同じ専属業務に複数のスタッフがいる場合は改行して表示,最後に編集したい
             )
             week_df = week_df.reindex(columns=date_columns)
-            if '緩和回診(専任)' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, '緩和回診(専任)')
-            if 'ポリファーマシーチーム' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, 'ポリファーマシーチーム')
-            if '認知症せん妄ラウンド' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, '認知症せん妄ラウンド')
-            if '心不全回診' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, '心不全回診')
-            if 'NST回診' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, 'NST回診')
-            if 'ICT回診' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, 'ICT回診')
-            if '実習' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, '実習')
-            if 'マスター管理' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, 'マスター管理')
-            # 医薬品安全使用WGの行が存在する場合、セルの内容の先頭に「医薬品安全使用WG:」を付加する
-            if '医薬品安全使用WG' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, '医薬品安全使用WG')
-            if '役職者会議' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, '役職者会議')
-            if '学会' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, '学会')
-            if '研修' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, '研修')
-            if '緩和回診' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, '緩和回診')
-            if '薬審' in week_df.index:
-                week_df = CalendarCreator._add_section_name(week_df, '薬審')
-            
-            #その他」行を新規作成、『'緩和回診(専任)','ポリファーマシーチーム','認知症せん妄ラウンド','心不全回診','NST','実習','マスター管理','医薬品安全使用WG','役職者会議','学会','研修'}内のテキストは\nを挟んで全て並べて入れる
-            #兼務業務のうち、「臨床薬剤課会議」は参加者多数のため表には表示しない、ohther_sectionsにも含めない
+
+            # 以前は下記のセクションを全て「その他」行にまとめていたが、
+            # セクションごとに独立した行で表示する（#212）。
+            # 行見出しがセクション名になるため、セル内への
+            # セクション名の接頭辞（旧 _add_section_name）も不要になった。
+            # 兼務業務のうち、「臨床薬剤課会議」は参加者多数のため
+            # 表には表示しない、other_sectionsにも含めない
             other_sections = ['緩和回診','緩和回診(専任)','ポリファーマシーチーム','認知症せん妄ラウンド','心不全回診','NST回診','実習','マスター管理','医薬品安全使用WG','役職者会議','学会','研修','ICT回診','薬審']
-            present_sections = [
-                section for section in other_sections
-                if section in week_df.index
-            ]
-
-            if present_sections:
-                other_row = week_df.loc[present_sections].apply(
-                    lambda cells: '\n\n'.join(
-                        str(value)
-                        for value in cells
-                        if pd.notna(value) and str(value).strip()
-                    ),
-                    axis=0,
-                )
-            else:
-                other_row = pd.Series('', index=week_df.columns)
-
-            week_df.loc['その他'] = other_row
 
             # 「外来」行は当直者の名前のみ記載されるため、表示名にその旨を補足する
             week_df = week_df.rename(index={'外来': '外来（当直記載のみ）'})
 
             #行の順番を固定
             #指定した行だけ出力されるので、「休み」や「明け」は出力されない
-            week_df = week_df.reindex(
-            ['調剤室','監査_AM','監査_PM','化療','1-2階','3階','4階','5階','入退院センター','RI','医療安全・感染管理','AST','DI','課長業務','課長','部長','感染管理,AST','外来（当直記載のみ）','その他',
-            ],
-            )
+            #末尾には other_sections のうち表に存在するセクションを、
+            #それぞれ独立した行として other_sections の定義順に並べる（#212）
+            row_order = ['調剤室','監査_AM','監査_PM','化療','1-2階','3階','4階','5階','入退院センター','RI','医療安全・感染管理','AST','DI','課長業務','課長','部長','感染管理,AST','外来（当直記載のみ）']
+            row_order += [
+                section for section in other_sections
+                if section in week_df.index
+            ]
+            week_df = week_df.reindex(row_order)
+
+            # 「課長業務」は、その週に担当者がいなければ行自体を出さない（#212）
+            if '課長業務' in week_df.index and week_df.loc['課長業務'].apply(
+                lambda cell: pd.isna(cell) or not str(cell).strip()
+            ).all():
+                week_df = week_df.drop(index='課長業務')
             week_file = weekly_dir / f"Shift_week_{year}_{month:02d}_week{week_num}.xlsx"
             week_df.to_excel(week_file, index=True)
             # セル内の改行がExcelで表示されるよう折り返しを設定する（#218）
