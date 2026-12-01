@@ -3179,8 +3179,9 @@ class WorkConstraints(BaseConstraint):
                 window_days = range(window_start,end_day + 1)
                 
                 #窓内に希望休があれば制約しない
-                #指定休以外の休み希望が対象
-                NON_COUNTED_HOPES = FORCED_OFF_HOPE_VALUES - {14} | {6, 11}  # 学会、研修追加
+                #希望の指（14）で構成された4日以上の休みも許容する
+                #（2026-12-01決定、#223）。学会、研修も対象
+                NON_COUNTED_HOPES = FORCED_OFF_HOPE_VALUES | {6, 11}
                 if any(
                     d >=1 and self._hope_matches(
                         self._get_hope_value(staff,d,default = 7),
