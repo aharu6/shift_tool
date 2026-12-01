@@ -6,6 +6,12 @@ r"""スタッフ条件 編集用Webアプリ（Streamlit）。
     ようにする」の本体で、JSONを正式な保存形式として読み書きする。
 
 【実装済みの機能】（#152 で求められた編集機能一式）
+    - 表示期間（年月）の切り替え: JSON には全月分のレコードが入っており、
+      画面上部の「表示期間」で対象の月を選んで表示・編集する
+    - 初回起動時の Excel 取り込み: staff_conditions.json がまだ無い場合、
+      読み込み用ファイル/スタッフ条件 フォルダにある過去の
+      スタッフ条件.xlsx を可能な限りすべて読み込み、月ごとのレコードを
+      作成する（ファイル名から年月が読めないものは取り込まない）
     - 表のセルを直接編集できる（型に合った入力欄: 真偽値はチェックボックス、
       数値は数値入力、Sex は M/F の選択式）
     - 行の追加・削除（表の左端の操作から行える）
@@ -26,11 +32,11 @@ r"""スタッフ条件 編集用Webアプリ（Streamlit）。
 
 【残りの段階（未実装）】
     - 最適化（mode1/mode2）が JSON を直接読むための DataFrame 変換
-    - 起動時に xlsx から JSON を作り直す処理を「xlsx の方が新しいときだけ」に
-      変更する（このアプリで JSON を直接編集するようになったため、
-      無条件の作り直しをするとアプリ側の編集が上書きされてしまう）
-    - 初回起動時にスタッフ条件.xlsx から JSON を自動生成する処理
-      （変換処理自体は convert_staff_conditions.py に実装済み）
+
+【起動時の再作成について】
+    main.py 起動時の xlsx→JSON 再作成は「xlsx の方が新しいときだけ」
+    行われる（convert_staff_conditions.py 側で実装済み）ため、
+    このアプリで編集した内容が main.py の起動で上書きされることはない。
 
 【起動方法】リポジトリのルートで実行する（詳細は requirements-app.txt）。
     .venv/bin/python -m streamlit run staff_conditions/app.py
@@ -54,6 +60,10 @@ import streamlit as st
 # import の探索パスに入るため、同じフォルダのモジュールを直接 import できる。
 # リポジトリルートから実行された場合に備えて、パッケージ経由の import も試す。
 try:
+    from convert_staff_conditions import (
+        DEFAULT_FOLDER as XLSX_FOLDER,
+        create_staff_conditions_json_all_months,
+    )
     from staff_conditions_json import (
         COLUMNS,
         COLUMN_NAMES,
@@ -62,6 +72,10 @@ try:
         save_staff_conditions,
     )
 except ImportError:  # pragma: no cover - 実行形態によるフォールバック
+    from staff_conditions.convert_staff_conditions import (
+        DEFAULT_FOLDER as XLSX_FOLDER,
+        create_staff_conditions_json_all_months,
+    )
     from staff_conditions.staff_conditions_json import (
         COLUMNS,
         COLUMN_NAMES,
@@ -83,6 +97,10 @@ FLOOR_COLUMNS = ("Floor", "Floor2", "Floor3")
 
 # 名前での絞り込みで見る列。
 NAME_COLUMNS = ("Name", "表示名", "旧姓")
+
+# 表示期間（年月）の選択肢で使う特殊な値。
+MONTH_ALL = "すべて"  # 全月分を表示する
+MONTH_UNSET = "未設定"  # 年月が未設定（None）のレコードだけを表示する
 
 
 def pick_json_path() -> Path:
@@ -200,9 +218,12 @@ def apply_editor_changes(records, view_indices, changes):
     return result
 
 
-def filter_indices(records, keyword, floor):
+def filter_indices(records, keyword, floor, month=MONTH_ALL):
     """絞り込み条件に合うレコードの番号（全体での位置）一覧を返す。
 
+    - month: 表示期間（年月）。"すべて" なら全月分、"未設定" なら
+      年月が未設定のレコードだけ、それ以外はその年月と一致する
+      レコードだけに絞る
     - keyword: Name・表示名・旧姓のいずれかに含まれる文字列で絞る。
       空なら絞らない
     - floor: Floor・Floor2・Floor3 のいずれかが一致する行に絞る。
@@ -211,6 +232,12 @@ def filter_indices(records, keyword, floor):
     keyword = (keyword or "").strip()
     result = []
     for index, record in enumerate(records):
+        if month == MONTH_UNSET:
+            if record.get("年月") is not None:
+                continue
+        elif month and month != MONTH_ALL:
+            if record.get("年月") != month:
+                continue
         if floor and floor != "すべて":
             floors = [record.get(name) for name in FLOOR_COLUMNS]
             if floor not in floors:
@@ -221,6 +248,21 @@ def filter_indices(records, keyword, floor):
                 continue
         result.append(index)
     return result
+
+
+def month_options(records):
+    """表示期間の選択肢一覧を返す。
+
+    先頭は "すべて"、続いて設定済みの年月（文字列順＝時系列順）、
+    年月が未設定のレコードがあれば最後に "未設定"。
+    """
+    months = sorted(
+        {record["年月"] for record in records if record.get("年月")}
+    )
+    options = [MONTH_ALL] + months
+    if any(record.get("年月") is None for record in records):
+        options.append(MONTH_UNSET)
+    return options
 
 
 def sort_records(records, column_name, ascending):
@@ -288,10 +330,58 @@ def build_column_config():
     return config
 
 
+def _try_first_run_import():
+    """初回起動時（実データJSONが無い場合）に、過去のExcelを取り込む。
+
+    スタッフ条件フォルダ（convert_staff_conditions の定義では
+    リポジトリ直下からの相対パスのため、ここではリポジトリ直下を
+    基準に解決する）にあるスタッフ条件.xlsx を、可能な限りすべて
+    取り込んで staff_conditions.json を作成する。
+
+    戻り値: 取り込み結果を伝えるメッセージ。取り込みをしなかった
+    （JSONが既にある・フォルダが無い・1件も取り込めなかった）
+    場合は None。取り込みに失敗してもアプリ自体は止めず None を
+    返す（サンプル表示にフォールバックする）。
+    """
+    if REAL_JSON_PATH.exists():
+        return None
+    folder = BASE_DIR.parent / XLSX_FOLDER
+    if not folder.exists():
+        return None
+    try:
+        _, imported, skipped = create_staff_conditions_json_all_months(
+            folder, REAL_JSON_PATH
+        )
+    except Exception:
+        return None
+    if not imported:
+        return None
+    total = sum(count for _, _, count in imported)
+    parts = [
+        f"{year_month or '年月未設定'}: {count}名"
+        for year_month, _, count in imported
+    ]
+    message = (
+        "Excelファイルから初回取り込みをしました"
+        f"（合計{total}名: " + "、".join(parts) + "）。"
+    )
+    if skipped:
+        message += (
+            "年月が分からない等の理由で取り込まなかったファイル: "
+            + "、".join(skipped)
+        )
+    return message
+
+
 def _init_session() -> None:
-    """初回だけ、JSONを読み込んでセッションに初期値を入れる。"""
+    """初回だけ、JSONを読み込んでセッションに初期値を入れる。
+
+    実データのJSONがまだ無い場合は、先に初回取り込み
+    （過去のExcelから全月分のレコードを作成）を試す。
+    """
     if "records" in st.session_state:
         return
+    st.session_state["import_message"] = _try_first_run_import()
     json_path = pick_json_path()
     st.session_state["source_name"] = json_path.name
     st.session_state["load_error"] = None
@@ -355,11 +445,13 @@ def main() -> None:
     """アプリの画面を構築するメイン処理。
 
     処理の流れ:
-        1. 初回はJSONを読み込む（実データ優先、無ければサンプル）
-        2. 絞り込み・並べ替え・保存・再読み込みの操作欄を出す。
-           絞り込み条件が前回の表示と変わっていたら、その前に
+        1. 初回はJSONを読み込む（実データが無ければ初回取り込みを
+           試し、それも無ければサンプルを表示する）
+        2. 表示期間・絞り込み・並べ替え・保存・再読み込みの操作欄を
+           出す。表示条件が前回の表示と変わっていたら、その前に
            未反映の編集を一覧へ取り込む（編集先の取り違え防止）
-        3. 絞り込み結果をデータエディタで表示する（編集・追加・削除可）
+        3. 表示条件に合うレコードをデータエディタで表示する
+           （編集・追加・削除可）
         4. 表示した行と全体の行の対応をセッションに覚えておき、
            次回の反映で使う
     """
@@ -374,6 +466,9 @@ def main() -> None:
         )
         return
 
+    if st.session_state.get("import_message"):
+        st.info(st.session_state["import_message"])
+
     if st.session_state["source_name"] == SAMPLE_JSON_PATH.name:
         st.caption(
             "読み込み中のファイル: "
@@ -386,6 +481,13 @@ def main() -> None:
         )
 
     records = st.session_state["records"]
+
+    # --- 表示期間（年月）の切り替え ---
+    month = st.selectbox(
+        "表示期間（年月）",
+        month_options(records),
+        key="filter_month",
+    )
 
     # --- 絞り込みの操作欄 ---
     filter_col, floor_col = st.columns(2)
@@ -406,9 +508,9 @@ def main() -> None:
             "フロアで絞り込み", floor_options, key="filter_floor"
         )
 
-    # 絞り込み条件が変わっていたら、未反映の編集を先に取り込む。
-    # （条件が変わると表示行と全体の対応がずれるため）
-    sig = (keyword, floor)
+    # 絞り込み条件（表示期間を含む）が変わっていたら、未反映の編集を
+    # 先に取り込む。（条件が変わると表示行と全体の対応がずれるため）
+    sig = (month, keyword, floor)
     if (
         st.session_state["editor_sig"] is not None
         and sig != st.session_state["editor_sig"]
@@ -465,7 +567,7 @@ def main() -> None:
                 st.success(f"{json_path.name} を読み込み直しました")
 
     # --- 表（データエディタ） ---
-    view_indices = filter_indices(records, keyword, floor)
+    view_indices = filter_indices(records, keyword, floor, month)
     st.write(
         f"スタッフ数: {len(records)}名"
         f"（表示中: {len(view_indices)}名）"
@@ -486,9 +588,10 @@ def main() -> None:
     st.session_state["editor_sig"] = sig
     st.caption(
         "行の追加・削除は表の左端の操作から行えます。"
-        "編集内容は、絞り込みの変更・並べ替え・保存・再読み込みの"
-        "タイミングで一覧に反映されます（保存するまではファイルに"
-        "書き込まれません）。"
+        "行を追加するときは「年月」（例: 2026-12）も入力してください。"
+        "編集内容は、表示期間・絞り込みの変更・並べ替え・保存・"
+        "再読み込みのタイミングで一覧に反映されます（保存するまでは"
+        "ファイルに書き込まれません）。"
     )
 
 

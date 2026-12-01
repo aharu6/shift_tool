@@ -68,15 +68,19 @@ def _create_staff_conditions_json_at_startup():
     """起動時にスタッフ条件JSONを作成する（#152）。
 
     スタッフ条件フォルダに最新のxlsxがあれば取り込み、無ければ
-    列名のみの空JSONを作成する。失敗してもシフト作成は続行する。
+    列名のみの空JSONを作成する。既存のJSONの方が新しい場合は、
+    Webアプリ側の編集を守るため再作成しない。
+    失敗してもシフト作成は続行する。
     """
     try:
-        output_path, source_name, count = create_staff_conditions_json()
+        output_path, source_name, count, created = create_staff_conditions_json()
     except Exception as e:
         print(f"スタッフ条件JSONの作成に失敗しました（処理は続行します）: {e}")
         return
     if source_name is None:
         print(f"スタッフ条件のxlsxが無いため、空のスタッフ条件JSONを作成しました: {output_path}")
+    elif not created:
+        print(f"スタッフ条件JSONは既存のものを使います（xlsxより新しいため再作成しません）: {output_path}")
     else:
         print(f"スタッフ条件JSONを作成しました（{source_name} から {count}名）: {output_path}")
 
