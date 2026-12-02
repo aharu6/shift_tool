@@ -266,7 +266,8 @@ class OncallConstraints(BaseConstraint):
         当直の基本制約
         - 当直不可のスタッフは除外
         - 休職中のスタッフは除外
-        - 役職者、外来部門のスタッフは月1回まで
+        - 役職者のスタッフは月1回まで
+        - 外来部門のスタッフは希望日以外には入れず、上限は希望件数まで（#110）
         - 育児中のスタッフも月1回まで（育児中の定義: スタッフ条件の「日曜出勤」がFalseで「当直」がTrueのスタッフ。専用の列は追加しない）
         - スタッフ条件の「当直月1回」列がTrueのスタッフも月1回まで
         - 翌日が当直明けの日はなるべく除外する,役職者限定(薬審の日が当直明けにならないようにする)
@@ -431,7 +432,32 @@ class OncallConstraints(BaseConstraint):
                             if pair_var is not None:
                                 self.model.Add(pair_var == 0)
                             
+                #外来所属スタッフは、希望日以外には当直を入れない（#110）。
+                #回数上限も「入力した希望の件数」までとし、下の月1回上限は
+                #外来には適用しない（希望が2日あれば2回まで入る）。
+                #翌月へのはみ出し期間は希望表自体が無いので対象外とし、
+                #従来どおり月1回までの制限を残す。
+                is_outpatient = self.staff.loc[staff, 'Floor'] in [9]
+                outpatient_request_days = set()
+                if is_outpatient:
+                    outpatient_request_days = {
+                        day
+                        for day in month_periods[0]
+                        if self._hope_matches(
+                            self._get_hope_value(staff, day, default=7), {8}
+                        )
+                    }
+                    for day in month_periods[0]:
+                        if day in outpatient_request_days:
+                            continue
+                        for other_staff in self.staff.index:
+                            if staff != other_staff:
+                                pair_var = self.optimizer.get_oncall_pair(staff, other_staff, day)
+                                if pair_var is not None:
+                                    self.model.Add(pair_var == 0)
+
                 #外来部門、役職者、育児中、または「当直月1回」列がTrueのスタッフの当直は月1回まで
+                #（外来は #110 のため、対象月の上限を希望件数に読み替える）
                 if self._is_monthly_oncall_limited(staff):
                     for day in month_periods[0]:
                         for other_staff in self.staff.index:
@@ -439,14 +465,20 @@ class OncallConstraints(BaseConstraint):
                                 pair_var = self.optimizer.get_oncall_pair(staff, other_staff, day)
                                 if pair_var is not None:
                                     total_oncalls_role.append(pair_var)
-                                    
+
                     if total_oncalls_role:  # リストが空でない場合のみ制約追加
-                        self.model.Add(sum(total_oncalls_role)<=1)
-                        
+                        if is_outpatient:
+                            # 外来の上限は希望件数（希望日以外は上で除外済み
+                            # のため、実質的には希望日の割り当てと一致する）
+                            oncall_cap = len(outpatient_request_days)
+                        else:
+                            oncall_cap = 1
+                        self.model.Add(sum(total_oncalls_role) <= oncall_cap)
+
                         # 月累計当直回数の追跡変数を作成（役職者用）
-                        monthly_count = self.model.NewIntVar(0, 1, f'monthly_oncall_count_{staff}')
+                        monthly_count = self.model.NewIntVar(0, max(1, oncall_cap), f'monthly_oncall_count_{staff}')
                         self.model.Add(monthly_count == sum(total_oncalls_role))
-                        self.monthly_oncall_counts[staff] = monthly_count  
+                        self.monthly_oncall_counts[staff] = monthly_count
                     for period in month_periods[1:]:
                         later_oncalls = [
                             pair_var
@@ -1228,10 +1260,12 @@ class OncallConstraints(BaseConstraint):
             and not bool(self.staff.loc[staff, '休職'])
         ]
         # 月間の当直枠の計算
+        # 外来スタッフは希望した分だけが枠になる（#110）
         monthly_slot_capacity = sum(
-            1
+            len(staff_request_days.get(staff, []))
             if self.staff.loc[staff, 'Floor'] == 9
-            or bool(self.staff.loc[staff, '主任以上'])
+            else 1
+            if bool(self.staff.loc[staff, '主任以上'])
             else 2
             for staff in active_staff
         )
@@ -1256,14 +1290,16 @@ class OncallConstraints(BaseConstraint):
         print("\n1. 月回数上限との競合チェック:")
         for staff, request_days in staff_request_days.items():
             #月の当直希望上限回数を判定
-            is_monthly_limited = (
-                self.staff.loc[staff, 'Floor'] == 9
-                or bool(self.staff.loc[staff, '主任以上'])
-            )
-            max_count = 1 if is_monthly_limited else 2
-            
+            #外来スタッフは上限が希望件数そのもの（#110）なので、
+            #このチェックでは上限を超えることはない
             for period in self._oncall_month_periods():
                 count = sum(day in period for day in request_days)
+                if self.staff.loc[staff, 'Floor'] == 9:
+                    max_count = count
+                elif bool(self.staff.loc[staff, '主任以上']):
+                    max_count = 1
+                else:
+                    max_count = 2
                 if count > max_count:
                     issues_found = True
                     raise ValueError(f"スタッフ{staff}の希望回数が上限を超えています: 希望{count}回 > 上限{max_count}回")
@@ -1632,6 +1668,15 @@ class OncallConstraints(BaseConstraint):
                             pair_is_allowed = False
                             break
 
+                        # 外来スタッフは希望日以外は候補にしない（#110）。
+                        # 上限も希望件数なので、希望がある月では従来の
+                        # 「月1回」判定に頼らず、希望日の有無で直接判定する
+                        if (
+                            self.staff.loc[staff, 'Floor'] == 9
+                            and day not in request_days_by_staff[staff]
+                        ):
+                            pair_is_allowed = False
+                            break
                         max_monthly_oncalls = (
                             1
                             if self.staff.loc[staff, 'Floor'] == 9
@@ -1711,17 +1756,22 @@ class OncallConstraints(BaseConstraint):
             model.Add(sum(day_vars) == 1)
 
         for staff in active_staff:
-            max_monthly_oncalls = (
-                1
-                if self.staff.loc[staff, 'Floor'] == 9
-                or self._is_enabled_value(self.staff.loc[staff, '主任以上'])
-                else 2
-            )
             staff_assignments = selected_by_staff[staff]
             for period in self._oncall_month_periods():
                 period_assignments = [
                     var for day, var in staff_assignments if day in period
                 ]
+                if self.staff.loc[staff, 'Floor'] == 9:
+                    # 外来の上限はその期間の希望件数（#110）
+                    max_monthly_oncalls = sum(
+                        1
+                        for requested_day, staff_list in requests_by_day.items()
+                        if requested_day in period and staff in staff_list
+                    )
+                elif self._is_enabled_value(self.staff.loc[staff, '主任以上']):
+                    max_monthly_oncalls = 1
+                else:
+                    max_monthly_oncalls = 2
                 model.Add(sum(period_assignments) <= max_monthly_oncalls)
             is_monthly_limited = (
                 self.staff.loc[staff, 'Floor'] == 9
