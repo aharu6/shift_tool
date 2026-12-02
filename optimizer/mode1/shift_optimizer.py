@@ -43,7 +43,7 @@ class ShiftOptimizer(BaseShiftOptimizer):
         self.offrequest_day = offrequest_day# 月間の指定休
         self.days = BaseShiftOptimizer._get_schedule_days(self)
         self.holidays = extend_period_holidays(year, month, self.days, holidays)
-        self.staff = read_staff_conditions(staff_list_pass)
+        self.staff = read_staff_conditions(staff_list_pass, year, month)
         self.staff = normalize_name_index(
             self.staff,
             source_label=staff_list_pass,

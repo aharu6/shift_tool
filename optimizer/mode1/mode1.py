@@ -56,7 +56,7 @@ class Mode1Optimizer:
         staff_list_pass = tkinter.filedialog.askopenfilename(
             title="スタッフ条件のファイルを選択してください",
             initialdir=iDir,
-            filetypes=[("Excel files", "*.xlsx"), ("All files", "*.*")]
+            filetypes=[("Excel files", "*.xlsx"), ("JSON files", "*.json"), ("All files", "*.*")]
             
         )
         if not staff_list_pass:
@@ -69,7 +69,7 @@ class Mode1Optimizer:
         #対応表なしで進め、エラーは後段の読み込みで surface させる
         try:
             former_name_map = build_former_name_map(
-                read_staff_conditions(staff_list_pass)
+                read_staff_conditions(staff_list_pass, year, month)
             )
         except Exception:
             former_name_map = {}
@@ -140,7 +140,7 @@ class Mode1Optimizer:
         #フロア毎の必要人数リストを作成
         required_num_list = RequiredStaff(year=year, month=month, date=1, section=None)
         # Name列をキーにしてスタッフ条件と希望リストを突合する
-        staff_list_df = read_staff_conditions(staff_list_pass)
+        staff_list_df = read_staff_conditions(staff_list_pass, year, month)
         staff_list_df = normalize_name_index(
             staff_list_df,
             source_label=staff_list_pass,
