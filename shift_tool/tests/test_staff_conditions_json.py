@@ -293,3 +293,61 @@ def test_create_all_months_skips_unreadable_file(tmp_path):
     assert imported == []
     assert skipped == ["スタッフ条件_2026_12.xlsx"]
     assert not output.exists()
+
+
+# --- 翌月レコードの自動作成（#231） ---
+
+from datetime import date
+
+from staff_conditions.staff_conditions_json import ensure_next_month_records
+
+
+def _records(*months):
+    """指定した年月のレコードを1名ずつ持つリストを作る。"""
+    return [
+        {"年月": month, "Name": f"スタッフ{index}"}
+        for index, month in enumerate(months)
+    ]
+
+
+def test_next_month_not_created_before_12th():
+    """11日までは翌月分を作成しない。"""
+    records = _records("2026-12")
+    result, created = ensure_next_month_records(records, date(2026, 12, 11))
+    assert created is None
+    assert result == records
+
+
+def test_next_month_created_on_12th_from_current_month():
+    """12日以降は今月分をコピーして翌月分を作る。"""
+    records = _records("2026-12", "2026-12")
+    result, created = ensure_next_month_records(records, date(2026, 12, 12))
+    assert created == {"source": "2026-12", "created": "2027-01", "count": 2}
+    january = [r for r in result if r["年月"] == "2027-01"]
+    assert [r["Name"] for r in january] == ["スタッフ0", "スタッフ1"]
+    # 入力のリスト自体は変更しない
+    assert records == _records("2026-12", "2026-12")
+
+
+def test_next_month_not_created_when_already_exists():
+    """翌月分が1件でもあれば作成しない（編集済みの内容を守る）。"""
+    records = _records("2026-12", "2027-01")
+    result, created = ensure_next_month_records(records, date(2026, 12, 20))
+    assert created is None
+    assert result == records
+
+
+def test_next_month_falls_back_to_latest_month():
+    """今月分が無ければ、いちばん新しい月をコピー元にする。"""
+    records = _records("2026-10", "2026-11")
+    result, created = ensure_next_month_records(records, date(2026, 12, 15))
+    assert created == {"source": "2026-11", "created": "2027-01", "count": 1}
+    assert result[-1] == {"年月": "2027-01", "Name": "スタッフ1"}
+
+
+def test_next_month_not_created_without_dated_records():
+    """年月の設定されたレコードが無ければ作成しない。"""
+    records = [{"年月": None, "Name": "スタッフ0"}]
+    result, created = ensure_next_month_records(records, date(2026, 12, 15))
+    assert created is None
+    assert result == records
