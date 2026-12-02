@@ -75,8 +75,8 @@ def build_staffing_shortage_rows(optimizer, solver):
 
 class Mode2Optimizer:
     @staticmethod
-    def _read_staff_conditions(path):
-        return read_staff_conditions(path)
+    def _read_staff_conditions(path, year=None, month=None):
+        return read_staff_conditions(path, year, month)
 
     @staticmethod
     def _read_master_requests(optimizer):
@@ -199,7 +199,7 @@ class Mode2Optimizer:
         #    )
 
         #Name列をキーにしてスタッフ条件と希望リストを突合する
-        staff_list_df = Mode2Optimizer._read_staff_conditions(staff_list_pass)
+        staff_list_df = Mode2Optimizer._read_staff_conditions(staff_list_pass, year, month)
         staff_list_df = normalize_name_index(
             staff_list_df,
             source_label=staff_list_pass,
