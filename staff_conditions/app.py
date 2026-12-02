@@ -67,6 +67,7 @@ try:
     from staff_conditions_json import (
         COLUMNS,
         COLUMN_NAMES,
+        ensure_next_month_records,
         load_staff_conditions,
         normalize_name,
         save_staff_conditions,
@@ -79,6 +80,7 @@ except ImportError:  # pragma: no cover - 実行形態によるフォールバ�
     from staff_conditions.staff_conditions_json import (
         COLUMNS,
         COLUMN_NAMES,
+        ensure_next_month_records,
         load_staff_conditions,
         normalize_name,
         save_staff_conditions,
@@ -373,15 +375,45 @@ def _try_first_run_import():
     return message
 
 
+def _create_next_month_records(records):
+    """翌月分のレコードが無ければ、今月分をコピーして保存する（#231）。
+
+    判定と複製は staff_conditions_json.ensure_next_month_records が
+    行う（12日以降の起動で、翌月分がまだ無いときだけ作成する）。
+    作成したらその場で実データJSONへ保存し、シフト作成（最適化）が
+    すぐ読めるようにする。保存に失敗してもアプリ自体は止めず、
+    元のレコードのまま続ける（次回起動時にまた試す）。
+
+    戻り値: (レコードのリスト, 作成を伝えるメッセージまたは None)
+    """
+    new_records, created = ensure_next_month_records(records)
+    if created is None:
+        return records, None
+    try:
+        save_staff_conditions(REAL_JSON_PATH, new_records)
+    except Exception:
+        return records, None
+    message = (
+        f"{created['created']} のスタッフ条件が無かったため、"
+        f"{created['source']} のレコードをコピーして "
+        f"{created['count']} 名分を作成しました。"
+        "内容を確認し、変更があれば編集して保存してください。"
+    )
+    return new_records, message
+
+
 def _init_session() -> None:
     """初回だけ、JSONを読み込んでセッションに初期値を入れる。
 
     実データのJSONがまだ無い場合は、先に初回取り込み
     （過去のExcelから全月分のレコードを作成）を試す。
+    実データを読めた場合は、翌月分のレコードの自動作成（#231）も
+    試す（サンプル表示のときは対象外）。
     """
     if "records" in st.session_state:
         return
     st.session_state["import_message"] = _try_first_run_import()
+    st.session_state["next_month_message"] = None
     json_path = pick_json_path()
     st.session_state["source_name"] = json_path.name
     st.session_state["load_error"] = None
@@ -390,6 +422,15 @@ def _init_session() -> None:
     except Exception as exc:  # 検証エラーの内容を画面に出すため保持する
         st.session_state["records"] = []
         st.session_state["load_error"] = str(exc)
+    if (
+        st.session_state["load_error"] is None
+        and json_path == REAL_JSON_PATH
+    ):
+        records, message = _create_next_month_records(
+            st.session_state["records"]
+        )
+        st.session_state["records"] = records
+        st.session_state["next_month_message"] = message
     st.session_state["editor_nonce"] = 0
     st.session_state["editor_key"] = None
     st.session_state["editor_view"] = []
@@ -468,6 +509,9 @@ def main() -> None:
 
     if st.session_state.get("import_message"):
         st.info(st.session_state["import_message"])
+
+    if st.session_state.get("next_month_message"):
+        st.info(st.session_state["next_month_message"])
 
     if st.session_state["source_name"] == SAMPLE_JSON_PATH.name:
         st.caption(
