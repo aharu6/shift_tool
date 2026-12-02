@@ -342,23 +342,116 @@ def test_oncall_request_conflict_with_hard_constraint_is_infeasible():
     assert status == cp_model.INFEASIBLE
 
 
-@pytest.mark.parametrize(
-    ("floor", "is_senior"),
-    [(9, False), (1, True)],
-)
-def test_oncall_request_validation_uses_monthly_limit_for_outpatient_or_senior(
-    floor,
-    is_senior,
-):
+def test_oncall_request_validation_uses_monthly_limit_for_senior():
     constraint = _make_oncall_request_validation_constraint(
         {"Staff": {3: 8, 15: 8}},
         days=31,
-        floors={"Staff": floor},
-        senior_staff={"Staff"} if is_senior else set(),
+        floors={"Staff": 1},
+        senior_staff={"Staff"},
     )
 
     with pytest.raises(ValueError, match="上限"):
         constraint._validate_oncall_requests()
+
+
+def test_oncall_request_validation_allows_outpatient_two_requests():
+    """外来スタッフは希望が2日あれば上限も2回（#110）。
+
+    以前は外来も月1回までとして、希望2日でエラーになっていた。
+    """
+    constraint = _make_oncall_request_validation_constraint(
+        {"G": {3: 8, 15: 8}, "B": {}, "C": {}},
+        days=31,
+        floors={"G": 9, "B": 1, "C": 2},
+    )
+    constraint._validate_monthly_oncall_feasibility = lambda: None
+
+    requests = constraint._validate_oncall_requests()
+
+    assert requests == {3: ["G"], 15: ["G"]}
+
+
+def test_outpatient_candidates_only_on_requested_days():
+    """外来スタッフの当直候補ペアは希望日にだけ現れる（#110）。"""
+    constraint = _make_oncall_request_validation_constraint(
+        {"G": {2: 8}, "B": {}, "C": {}},
+        days=3,
+        floors={"G": 9, "B": 1, "C": 2},
+    )
+
+    _, _, pairs_by_day = constraint._get_hard_compatible_oncall_pairs()
+
+    assert any("G" in pair for pair in pairs_by_day[2])
+    assert all("G" not in pair for pair in pairs_by_day[1])
+    assert all("G" not in pair for pair in pairs_by_day[3])
+
+
+def test_outpatient_without_requests_has_no_candidates():
+    """外来スタッフが希望を出していない月は当直候補に入らない（#110）。"""
+    constraint = _make_oncall_request_validation_constraint(
+        {"G": {}, "B": {}, "C": {}},
+        days=2,
+        floors={"G": 9, "B": 1, "C": 2},
+    )
+
+    _, _, pairs_by_day = constraint._get_hard_compatible_oncall_pairs()
+
+    assert all(
+        "G" not in pair
+        for pairs in pairs_by_day.values()
+        for pair in pairs
+    )
+
+
+def test_outpatient_oncall_zeroed_on_non_requested_days():
+    """add_oncall_constraints でも外来は希望日以外に当直を入れない（#110）。"""
+    constraint = _make_oncall_request_validation_constraint(
+        {"G": {2: 8}, "B": {}, "C": {}},
+        days=2,
+        floors={"G": 9, "B": 1, "C": 2},
+        senior_staff={"B", "C"},
+    )
+    constraint.year, constraint.month = 2026, 6
+    constraint.model = cp_model.CpModel()
+    pairs = {
+        (a, b, day): constraint.model.NewBoolVar(f"{a}_{b}_{day}")
+        for a, b in [("B", "G"), ("C", "G"), ("B", "C")]
+        for day in (1, 2)
+    }
+    constraint.optimizer.get_oncall_pair = (
+        lambda a, b, day: pairs.get((*sorted((a, b)), day))
+    )
+    constraint.monthly_oncall_counts = {}
+    constraint.add_oncall_constraints()
+
+    # 希望日（2日）の当直は可能
+    constraint.model.Add(pairs["B", "G", 2] == 1)
+    assert cp_model.CpSolver().Solve(constraint.model) in (
+        cp_model.OPTIMAL,
+        cp_model.FEASIBLE,
+    )
+
+    # 希望日以外（1日）の当直は不可
+    constraint2 = _make_oncall_request_validation_constraint(
+        {"G": {2: 8}, "B": {}, "C": {}},
+        days=2,
+        floors={"G": 9, "B": 1, "C": 2},
+        senior_staff={"B", "C"},
+    )
+    constraint2.year, constraint2.month = 2026, 6
+    constraint2.model = cp_model.CpModel()
+    pairs2 = {
+        (a, b, day): constraint2.model.NewBoolVar(f"{a}_{b}_{day}")
+        for a, b in [("B", "G"), ("C", "G"), ("B", "C")]
+        for day in (1, 2)
+    }
+    constraint2.optimizer.get_oncall_pair = (
+        lambda a, b, day: pairs2.get((*sorted((a, b)), day))
+    )
+    constraint2.monthly_oncall_counts = {}
+    constraint2.add_oncall_constraints()
+    constraint2.model.Add(pairs2["C", "G", 1] == 1)
+    assert cp_model.CpSolver().Solve(constraint2.model) == cp_model.INFEASIBLE
 
 
 def test_oncall_request_validation_rejects_same_floor_requesters_on_same_day():
@@ -495,6 +588,9 @@ def test_oncall_request_validation_rejects_blocking_next_day_hope(next_day_hope)
 
 
 def test_joint_request_diagnostic_finds_shared_partner_monthly_limit_conflict():
+    # 相方は「月1回まで」のスタッフとして主任以上で表す。
+    # 外来（Floor=9）は #110 で希望日以外は候補にならなくなったため、
+    # この競合シナリオの担い手は主任以上に変更した
     constraint = _make_oncall_request_validation_constraint(
         {
             "Requester A": {1: 8},
@@ -502,7 +598,8 @@ def test_joint_request_diagnostic_finds_shared_partner_monthly_limit_conflict():
             "Limited Partner": {},
         },
         days=10,
-        floors={"Requester A": 1, "Requester B": 1, "Limited Partner": 9},
+        floors={"Requester A": 1, "Requester B": 1, "Limited Partner": 3},
+        senior_staff={"Limited Partner"},
     )
 
     active_staff, requests_by_day, pairs_by_day = (
@@ -943,6 +1040,8 @@ def test_month_long_leave_requires_two_adjacent_available_days(
 
 
 def test_oncall_request_validation_rejects_joint_monthly_limit_conflict():
+    # 相方は「月1回まで」のスタッフとして主任以上で表す（#110 で外来は
+    # 希望日以外は候補にならないため、競合シナリオの担い手を変更）
     constraint = _make_oncall_request_validation_constraint(
         {
             "Requester A": {1: 8},
@@ -950,7 +1049,8 @@ def test_oncall_request_validation_rejects_joint_monthly_limit_conflict():
             "Limited Partner": {},
         },
         days=10,
-        floors={"Requester A": 1, "Requester B": 1, "Limited Partner": 9},
+        floors={"Requester A": 1, "Requester B": 1, "Limited Partner": 3},
+        senior_staff={"Limited Partner"},
     )
 
     with pytest.raises(ValueError, match="当直希望を同時に満たせません") as error:
