@@ -1289,7 +1289,8 @@ class ConcurrentConstraints(BaseConstraint):
         - 監査は兼務業務として AM/PM の変数に割り当てる
         - 1日に同じ人が AM と PM の両方に入ることはなく、合計で1名のみとする
         - 当日RI担当の場合は監査PMに割り当てられないようにする
-        - 当日緩和ケア担当の場合には監査に割り当てられないようにする
+        - 当日緩和ケア担当の場合には監査PMに割り当てられないようにする
+        - 月曜の緩和回診担当は、午前を調剤室にするため監査AMにも割り当てない（#74）
         - 監査の公平性を考慮し、過去の割り当て回数に基づいてペナルティを追加する
         - 土曜午前の監査は、当日化療に実配置された調剤室候補から選ぶ
         - 土曜午後の監査は、化療フロアが調剤室にいる場合には化療フロアのスタッフは割り当てられないようにする
@@ -1380,9 +1381,14 @@ class ConcurrentConstraints(BaseConstraint):
                 
                 #当日の緩和回診配置を取得
                 palliative_var = self.concurrent_shifts.get((staff, day, palliative_concurrent_id))
-                # 当日緩和回診配置が存在し、かつ緩和回診フロアの場合は制約を追加する場合の処理をここに記述する。
+                # 当日緩和回診担当の場合は午後の監査に割り当てない。
+                # 月曜は午前に調剤室へ配置する決まり（#74）のため、
+                # 午前の監査にも割り当てない（午前の監査が入ると
+                # 調剤室が午後表示にずれてしまう）。
                 if is_palliative_floor and palliative_var is not None:
                     self.model.Add(assign_var_PM == 0).OnlyEnforceIf(palliative_var)
+                    if weekday == 0:
+                        self.model.Add(assign_var_AM == 0).OnlyEnforceIf(palliative_var)
                     
                 candidate_staff_ids.append(staff)
                 if dispensing_var is not None:
