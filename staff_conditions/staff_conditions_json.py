@@ -57,7 +57,8 @@ JSON であれば:
 
 【このモジュールの範囲】
 ここでは JSON の読み書きと検証だけを行う。最適化（mode1/mode2）への
-接続（JSON → DataFrame 変換）は次の段階で行う。
+接続（対象月のレコードを選んで DataFrame に変換する処理）は
+optimizer/method/staff_conditions.py の read_staff_conditions が担う。
 xlsx からの取り込みは convert_staff_conditions.py を参照。
 """
 import json
