@@ -64,6 +64,7 @@ xlsx からの取り込みは convert_staff_conditions.py を参照。
 import json
 import re
 import unicodedata
+from datetime import date
 from pathlib import Path
 
 SCHEMA_VERSION = 2
@@ -272,6 +273,64 @@ def load_staff_conditions(path):
         )
     validate_staff_list(staff_list)
     return staff_list
+
+
+def _next_year_month(year_month):
+    """「2026-12」の翌月「2027-01」を返す（年月文字列の繰り上げ）。"""
+    year, month = (int(part) for part in year_month.split("-"))
+    if month == 12:
+        return f"{year + 1:04d}-01"
+    return f"{year:04d}-{month + 1:02d}"
+
+
+def ensure_next_month_records(staff_list, today=None):
+    """翌月分のレコードが無ければ、今月分をコピーして用意する（#231）。
+
+    【背景】
+    シフト作成（最適化）は対象月のレコードが無いとエラーになるため、
+    翌月分のレコードは毎月手作業で用意する必要があった。シフト作成の
+    準備は毎月12日ごろから始まるので、それ以降に編集アプリが起動
+    したら、翌月分を自動で用意して手作業をなくす。
+
+    【動作】
+    - today（省略時は今日）の日が 12 日より前なら何もしない
+    - 翌月のレコードが1件でもあれば何もしない（編集済みの内容を
+      上書きしないため）
+    - コピー元は今月のレコード。今月分が無ければ、年月が設定された
+      レコードの中でいちばん新しい月を使う。年月の設定された
+      レコードが1件も無ければ何もしない
+    - コピーは年月だけを翌月に差し替えた複製で、元のリストの末尾に
+      追加する（入力のリスト自体は変更しない）
+
+    戻り値: (レコードのリスト, 作成情報)。
+    作成情報は作成した場合のみ
+    {"source": コピー元の年月, "created": 作成した翌月,
+     "count": 作成した件数}
+    で、作成しなかった場合は None。
+    """
+    if today is None:
+        today = date.today()
+    if today.day < 12:
+        return staff_list, None
+    current = f"{today.year:04d}-{today.month:02d}"
+    next_month = _next_year_month(current)
+    if any(record.get("年月") == next_month for record in staff_list):
+        return staff_list, None
+    dated_months = sorted(
+        {record.get("年月") for record in staff_list if record.get("年月")}
+    )
+    if not dated_months:
+        return staff_list, None
+    source = current if current in dated_months else dated_months[-1]
+    copied = [
+        {**record, "年月": next_month}
+        for record in staff_list
+        if record.get("年月") == source
+    ]
+    if not copied:
+        return staff_list, None
+    created = {"source": source, "created": next_month, "count": len(copied)}
+    return [*staff_list, *copied], created
 
 
 def dummy_staff_list():
