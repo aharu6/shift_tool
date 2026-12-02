@@ -246,6 +246,62 @@ def test_tuesday_palliative_primary_requires_full_day():
     assert cp_model.CpSolver().Solve(optimizer.model) == cp_model.INFEASIBLE
 
 
+def _make_monday_audit_optimizer():
+    """月曜（2026-06-01）の監査テスト用に、緩和担当Aと同僚B・Cを用意する。"""
+    staff = pd.DataFrame(
+        {
+            "Floor": [8, 8, 8],
+            "緩和回診": [True, False, False],
+            "ポリファーマシーチーム": [False, True, False],
+            "同期変数": [1, 1, 1],
+        },
+        index=["A", "B", "C"],
+    )
+    hope = pd.DataFrame("", index=staff.index, columns=range(1, 31))
+    optimizer = ShiftOptimizer(
+        year=2026, month=6, holidays=[], staff_list_df=staff,
+        hope_list=hope, mode1_attendance_list=hope.copy(),
+    )
+    optimizer.days = 1
+    optimizer.create_variables()
+    optimizer._init_constraints()
+    # apply() が設定する属性を、監査制約を単独で呼ぶために用意する
+    optimizer.concurrent_constraints.eligible_sections = (
+        optimizer.concurrent_constraints.get_eligible_sections
+    )
+    optimizer.concurrent_constraints.add_audit_staff()
+    # Aは調剤室に配置され、月曜午後の緩和回診を担当する
+    optimizer.model.Add(optimizer.shifts["A", 1, 1] == 1)
+    optimizer.model.Add(optimizer.concurrent_shifts["A", 1, 5] == 1)
+    return optimizer
+
+
+def test_monday_palliative_staff_not_assigned_morning_audit():
+    """月曜の緩和回診担当は午前の監査に入らない（#74）。
+
+    午前は調剤室に配置する決まりのため、午前の監査が入ると
+    調剤室が午後表示にずれてしまう。
+    """
+    optimizer = _make_monday_audit_optimizer()
+    optimizer.model.Add(optimizer.concurrent_shifts["A", 1, 13] == 1)
+    assert cp_model.CpSolver().Solve(optimizer.model) == cp_model.INFEASIBLE
+
+
+def test_monday_palliative_staff_not_assigned_afternoon_audit():
+    """月曜の緩和回診担当は午後の監査にも入らない（従来からの制約）。"""
+    optimizer = _make_monday_audit_optimizer()
+    optimizer.model.Add(optimizer.concurrent_shifts["A", 1, 14] == 1)
+    assert cp_model.CpSolver().Solve(optimizer.model) == cp_model.INFEASIBLE
+
+
+def test_monday_audit_can_be_assigned_to_other_staff():
+    """緩和担当以外のスタッフは月曜の監査に入れる（#74の対照）。"""
+    optimizer = _make_monday_audit_optimizer()
+    optimizer.model.Add(optimizer.concurrent_shifts["B", 1, 13] == 1)
+    optimizer.model.Add(optimizer.concurrent_shifts["C", 1, 14] == 1)
+    assert cp_model.CpSolver().Solve(optimizer.model) == cp_model.OPTIMAL
+
+
 def test_porifa_requires_afternoon_availability():
     optimizer = ShiftOptimizer.__new__(ShiftOptimizer)
     optimizer.days, optimizer.year, optimizer.month = 30, 2026, 6
