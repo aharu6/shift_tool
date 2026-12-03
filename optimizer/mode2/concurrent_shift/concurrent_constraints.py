@@ -50,6 +50,7 @@ class ConcurrentConstraints(BaseConstraint):
             WEIGHT_HEART_TEAM = 4
             heart_team_penalty_term = WEIGHT_HEART_TEAM * sum(heart_team_penalties) if heart_team_penalties else 0
             self.optimizer.register_objective_term("heart_team", heart_team_penalty_term)
+        self.add_porifa_tuesday_concurrent_exclusion()#開催火曜はポリファメンバーを兼務に入れない
         self.add_audit_staff()
         
         audit_fairness_penalties = self.add_audit_fairness_penalties()
@@ -1280,6 +1281,30 @@ class ConcurrentConstraints(BaseConstraint):
                         )
 
             self.model.Add(sum(assignment_vars) == 1)
+
+    def add_porifa_tuesday_concurrent_exclusion(self):
+        """ポリファーマシー開催火曜は、メンバーを他の兼務業務に配置しない（#238）。
+
+        開催火曜のメンバーは1日中ポリファーマシー専属になる
+        （専属側で配置先をポリファーマシーチームだけに制限済み）。
+        監査は当日調剤室に配置されたスタッフだけが対象のため
+        従来でも入らなかったが、心不全回診・NST・ICTなどの兼務業務には
+        明示的な禁止がなく、配置可能なメンバーなら同じ日に付く可能性が
+        あった。そのため開催火曜はメンバーの兼務変数をすべて0にする。
+        """
+        porifa_tuesday = getattr(self.optimizer, "porifa_tuesday", None)
+        if porifa_tuesday is None:
+            return
+        if "ポリファーマシーチーム" not in self.staff.columns:
+            return
+        members = self.staff.index[
+            self.staff["ポリファーマシーチーム"].fillna(False)
+        ]
+        for staff in members:
+            for section in self.optimizer.concurrent_sections:
+                var = self.concurrent_shifts.get((staff, porifa_tuesday, section))
+                if var is not None:
+                    self.model.Add(var == 0)
 
     def add_audit_staff(self):
         """
