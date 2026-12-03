@@ -348,6 +348,53 @@ def test_porifa_tuesday_non_member_can_have_concurrent_duties():
     assert cp_model.CpSolver().Solve(optimizer.model) == cp_model.OPTIMAL
 
 
+def _audit_fairness_spread(month):
+    """監査回数を A=1・B=1・Z（0年目）=0 に固定したときの公平性スプレッドを返す。"""
+    staff = pd.DataFrame(
+        {
+            "Floor": [8, 8, 8],
+            "緩和回診": [False, False, False],
+            "ポリファーマシーチーム": [True, False, False],
+            "同期変数": [1, 1, 0],
+        },
+        index=["A", "B", "Z"],
+    )
+    hope = pd.DataFrame("", index=staff.index, columns=range(1, 32))
+    optimizer = ShiftOptimizer(
+        year=2026, month=month, holidays=[], staff_list_df=staff,
+        hope_list=hope, mode1_attendance_list=hope.copy(),
+    )
+    optimizer.create_variables()
+    optimizer._init_constraints()
+    constraints = optimizer.concurrent_constraints
+    constraints.eligible_sections = {name: [1] for name in staff.index}
+    spread = constraints.add_audit_fairness_penalties()[0]
+    for name in staff.index:
+        for day in range(1, optimizer.days + 1):
+            for section in (13, 14):
+                var = optimizer.concurrent_shifts[name, day, section]
+                optimizer.model.Add(var == int(name in ("A", "B") and day == 1 and section == 13))
+    solver = cp_model.CpSolver()
+    assert solver.Solve(optimizer.model) == cp_model.OPTIMAL
+    return solver.Value(spread)
+
+
+def test_audit_fairness_excludes_zero_year_staff_through_july():
+    """4〜7月は0年目を監査の公平性算出から除外する（#34）。
+
+    Z（0年目）の回数0が最小値にならないため、A・B同回数ならスプレッドは0。
+    """
+    assert _audit_fairness_spread(7) == 0
+
+
+def test_audit_fairness_includes_zero_year_staff_from_august():
+    """8月以降は0年目も監査の公平性算出に含める（#34の対照）。
+
+    Zの回数0が最小値になるため、スプレッドは1になる。
+    """
+    assert _audit_fairness_spread(8) == 1
+
+
 def test_porifa_requires_afternoon_availability():
     optimizer = ShiftOptimizer.__new__(ShiftOptimizer)
     optimizer.days, optimizer.year, optimizer.month = 30, 2026, 6
