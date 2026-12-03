@@ -807,15 +807,26 @@ class ConcurrentConstraints(BaseConstraint):
                 )
 
     def add_mode2_infection_control(self):
+        """感染管理,AST（午後の兼務業務）の配置（#48）。
+
+        - 対象日は月・水・金（祝日を除く）で、最大1名まで配置する。
+        - 配置可能スタッフの中に、出勤希望（希望コード1）または
+          午後出勤希望（希望コード10）を出している人がいれば、
+          その人たちだけを配置候補にする。
+        - 希望を出している人がいない日は、配置可能スタッフ全員が
+          候補になる（フォールバック）。
+        - 配置できない場合はペナルティを返し、最適化で未配置が
+          なるべく避けられるようにする。
+        """
         penalties = []
         for day in range(1, self.days + 1):
             target = self._get_weekday(day) in (0, 2, 4) and not self._is_holiday(day)
             available = self._get_mode2_available_staff(day, 27, "PM") if target else []
-            afternoon = [
+            requested = [
                 staff for staff in available
-                if self._hope_matches(self._get_hope_value(staff, day, default=7), {10})
+                if self._hope_matches(self._get_hope_value(staff, day, default=7), {1, 10})
             ]
-            selected = afternoon or available
+            selected = requested or available
             selected_set = set(selected)
             for staff in self.staff.index:
                 if staff not in selected_set:

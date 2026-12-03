@@ -84,6 +84,33 @@ def test_mode2_concurrent_days_eligibility_and_objective():
         assert solver.Value(shifts[name, 3, 2]) == 0
 
 
+def test_mode2_infection_control_work_request_priority():
+    """#48: 出勤希望（コード1）の人も感染管理,ASTの優先候補になる。"""
+    constraint = _concurrent_constraint()
+    constraint.hope_list.loc["A", 1] = 1
+    constraint.hope_list.loc["B", 1] = 7
+    penalties = constraint.add_mode2_infection_control()
+    constraint.model.Minimize(sum(penalties))
+    solver = cp_model.CpSolver()
+    assert solver.Solve(constraint.model) == cp_model.OPTIMAL
+    shifts = constraint.concurrent_shifts
+    assert solver.Value(shifts["A", 1, 15]) == 1
+    assert solver.Value(shifts["B", 1, 15]) == 0
+
+
+def test_mode2_infection_control_fallback_without_request():
+    """#48: 希望者がいない日は配置可能スタッフ全員が候補になる。"""
+    constraint = _concurrent_constraint()
+    constraint.hope_list.loc["B", 1] = 7
+    penalties = constraint.add_mode2_infection_control()
+    constraint.model.Minimize(sum(penalties))
+    solver = cp_model.CpSolver()
+    assert solver.Solve(constraint.model) == cp_model.OPTIMAL
+    shifts = constraint.concurrent_shifts
+    assert sum(solver.Value(shifts[name, 1, 15]) for name in ("A", "B")) == 1
+    assert solver.Value(shifts["C", 1, 15]) == 0
+
+
 def test_initialized_mode2_constraints_use_concurrent_assignment_variables():
     staff = pd.DataFrame(
         {"Floor": [1], "ポリファーマシーチーム": [True]}, index=["A"]
