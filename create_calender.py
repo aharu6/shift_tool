@@ -10,6 +10,7 @@ import jpholiday
 import pandas as pd
 
 from optimizer.method.staff_name_matching import normalize_staff_name
+from optimizer.method.calendar_dates import date_from_day_number
 from optimizer.method.hope_dates import build_hope_day_column_map
 from optimizer.method.half_day import parse_half_day
 from config.hope_mapping import HOPE_MAPPING, normalize_hope_string
@@ -142,6 +143,70 @@ def _apply_weekly_wrap_text(excel_path):
     for row in worksheet.iter_rows():
         for cell in row:
             cell.alignment = alignment
+    workbook.save(excel_path)
+
+
+def _apply_weekend_fills(excel_path, year, month, holidays):
+    """土曜列に青、日曜・祝日列にピンクの背景色を付ける（#78）。
+
+    職場の決定済み勤務表の色付けに合わせる:
+    - 土曜日: 67D5EB（青）
+    - 日曜日と祝日: FF97C1（ピンク）
+    - 年末年始（12月30日〜1月3日）は病院の休業日のため、
+      祝日リストに無くてもピンクにする
+    - 土曜日が祝日・年末年始と重なる場合はピンクを優先する
+    （例: 年末年始の1月2日が土曜日でもピンクになる）
+
+    1行目が日番号行、2行目が曜日行、3行目以降がスタッフ行という
+    出勤表の形式を前提とし、日列は全行に色を付ける。
+    holidays は optimizer.holidays と同じ形式
+    （datetime.date のリスト、または (date, 名称) タプル混在）を受ける。
+    """
+    if not Path(excel_path).exists():
+        return
+    import datetime
+
+    from openpyxl import load_workbook
+    from openpyxl.styles import PatternFill
+
+    holiday_dates = set()
+    for holiday in holidays or []:
+        value = holiday[0] if isinstance(holiday, tuple) and holiday else holiday
+        if isinstance(value, datetime.datetime):
+            value = value.date()
+        if isinstance(value, datetime.date):
+            holiday_dates.add(value)
+
+    saturday_fill = PatternFill(fill_type="solid", fgColor="FF67D5EB")
+    holiday_fill = PatternFill(fill_type="solid", fgColor="FFFF97C1")
+
+    # rich_text=True が必須。_apply_hope_red_font が作った半日希望の
+    # リッチテキスト（赤字部分）を、読み込み直しで消さないため。
+    workbook = load_workbook(excel_path, rich_text=True)
+    sheet = workbook.active
+    day_to_column = {
+        cell.value: cell.column
+        for cell in sheet[1]
+        if isinstance(cell.value, int)
+    }
+    for day, column in day_to_column.items():
+        target_date = date_from_day_number(year, month, day)
+        is_year_end_closure = (
+            (target_date.month == 12 and target_date.day >= 30)
+            or (target_date.month == 1 and target_date.day <= 3)
+        )
+        if (
+            target_date in holiday_dates
+            or is_year_end_closure
+            or target_date.weekday() == 6
+        ):
+            fill = holiday_fill
+        elif target_date.weekday() == 5:
+            fill = saturday_fill
+        else:
+            continue
+        for row in sheet.iter_rows(min_col=column, max_col=column):
+            row[0].fill = fill
     workbook.save(excel_path)
 
 
@@ -599,6 +664,12 @@ class CalendarCreator:
                 )
             _apply_hope_red_font(
                 work_status_wide_excel_path, hope_red_cells, hope_red_parts
+            )
+            _apply_weekend_fills(
+                work_status_wide_excel_path,
+                year,
+                month,
+                getattr(optimizer, "holidays", []),
             )
 
     def _cleanup_weekly_df(week_df: pd.DataFrame, staff_info=None,year:int=None,month:int=None,) -> pd.DataFrame:
