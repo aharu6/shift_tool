@@ -1,5 +1,7 @@
 import calendar
 import random
+import subprocess
+import sys
 from optimizer.mode1.mode1 import Mode1Optimizer
 from optimizer.mode1.shift_optimizer import ShiftOptimizer
 from tkinter import filedialog
@@ -64,6 +66,33 @@ def _print_fairness_summary(df_result: pd.DataFrame):
         oncall_diff = oncall_max - oncall_min
         print(f"当直回数 max={oncall_max} min={oncall_min} diff={oncall_diff}")
 
+README_APP_PATH = Path(__file__).resolve().parent / "readme_app.py"
+
+
+def _readme_viewer_command():
+    """README閲覧用Streamlitアプリの起動コマンド（引数リスト）を返す。
+
+    スタッフ条件の編集アプリとは別アプリ（readme_app.py）を起動する。
+    スタッフ条件アプリ内に組み込むと、利用者がREADMEの参照先を
+    迷うため、あえて専用アプリにしている（#207）。
+    """
+    return [sys.executable, "-m", "streamlit", "run", str(README_APP_PATH)]
+
+
+def show_readme():
+    """README閲覧用のStreamlitアプリを起動する（モード3、#207）。
+
+    ブラウザが開き、README.md が整形表示される。閲覧を終えるときは
+    ブラウザのタブを閉じ、このコンソールで Ctrl+C を押す。
+    このプロセスは Streamlit が終了するまで待機する。
+    """
+    print("README閲覧アプリを起動します。終了するには Ctrl+C を押してください。")
+    try:
+        subprocess.run(_readme_viewer_command(), check=False)
+    except KeyboardInterrupt:
+        pass
+
+
 def _create_staff_conditions_json_at_startup():
     """起動時にスタッフ条件JSONを作成する（#152）。
 
@@ -95,19 +124,25 @@ def create_shift_schedule():
     
     print("================================================================================")
     print("シフト作成を開始します。\n")
-    _create_staff_conditions_json_at_startup()
-    print("\n")
     print("初回の当直・出勤有無を決める場合は1を。\n")
     print("調整後の週間配置を決める場合は2を選択してください")
-    mode = int(input("モードを選択してください（1または2）: "))
-    if mode not in [1,2]:
-        raise ValueError("エラー: 1または2を入力してください。最初からやり直してください")
+    print("使い方（README）を見る場合は3を選択してください")
+    mode = int(input("モードを選択してください（1、2または3）: "))
+    if mode not in [1, 2, 3]:
+        raise ValueError("エラー: 1、2または3を入力してください。最初からやり直してください")
     else:
         print(f"選択されたモード: {mode}")
-    
+
+    if mode == 3:
+        # README閲覧モードではスタッフ条件JSONの作成は行わない
+        show_readme()
+        return
+
+    _create_staff_conditions_json_at_startup()
+    print("\n")
     if mode == 1:
         Mode1Optimizer.mode1_initial_shift()
-        
+
     elif mode == 2:
         Mode2Optimizer.mode2_adjust_shift()
 
