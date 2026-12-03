@@ -302,6 +302,52 @@ def test_monday_audit_can_be_assigned_to_other_staff():
     assert cp_model.CpSolver().Solve(optimizer.model) == cp_model.OPTIMAL
 
 
+def _make_porifa_tuesday_optimizer():
+    """ポリファ開催火曜（2026-06-02）のテスト用オプティマイザを用意する。"""
+    staff = pd.DataFrame(
+        {
+            "Floor": [8, 8, 8],
+            "緩和回診": [False, False, False],
+            "ポリファーマシーチーム": [True, True, False],
+            "同期変数": [1, 1, 1],
+        },
+        index=["A", "B", "C"],
+    )
+    hope = pd.DataFrame("", index=staff.index, columns=range(1, 31))
+    optimizer = ShiftOptimizer(
+        year=2026, month=6, holidays=[], staff_list_df=staff,
+        hope_list=hope, mode1_attendance_list=hope.copy(),
+    )
+    optimizer.days = 2
+    optimizer.porifa_tuesday = 2
+    optimizer.create_variables()
+    optimizer._init_constraints()
+    optimizer.concurrent_constraints.add_porifa_tuesday_concurrent_exclusion()
+    return optimizer
+
+
+def test_porifa_tuesday_member_has_no_concurrent_duties():
+    """開催火曜はポリファメンバーに他の兼務業務を付けられない（#238）。"""
+    optimizer = _make_porifa_tuesday_optimizer()
+    # 心不全回診（兼務セクション1）をメンバーAに付けようとすると不可
+    optimizer.model.Add(optimizer.concurrent_shifts["A", 2, 1] == 1)
+    assert cp_model.CpSolver().Solve(optimizer.model) == cp_model.INFEASIBLE
+
+
+def test_porifa_tuesday_member_has_no_audit():
+    """開催火曜はポリファメンバーを監査にも付けられない（#238）。"""
+    optimizer = _make_porifa_tuesday_optimizer()
+    optimizer.model.Add(optimizer.concurrent_shifts["A", 2, 13] == 1)
+    assert cp_model.CpSolver().Solve(optimizer.model) == cp_model.INFEASIBLE
+
+
+def test_porifa_tuesday_non_member_can_have_concurrent_duties():
+    """メンバー以外は開催火曜でも兼務業務を付けられる（#238の対照）。"""
+    optimizer = _make_porifa_tuesday_optimizer()
+    optimizer.model.Add(optimizer.concurrent_shifts["C", 2, 1] == 1)
+    assert cp_model.CpSolver().Solve(optimizer.model) == cp_model.OPTIMAL
+
+
 def test_porifa_requires_afternoon_availability():
     optimizer = ShiftOptimizer.__new__(ShiftOptimizer)
     optimizer.days, optimizer.year, optimizer.month = 30, 2026, 6
