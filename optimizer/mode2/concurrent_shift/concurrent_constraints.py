@@ -1510,14 +1510,29 @@ class ConcurrentConstraints(BaseConstraint):
     def add_audit_fairness_penalties(self):
         """
         監査の公平性ペナルティ
+
+        4〜7月は0年目（同期変数=0）のスタッフを公平性の算出から
+        除外する（#34）。0年目は7月前半まで監査に割り当てられないため、
+        算出に含めると最小回数が0に張り付き、公平性が正しく効かない。
+        割当の除外は7月前半までだが、公平性の除外は7月末まで
+        （月全体）とする決まり。
         """
         audit_section_ids = (13,14)  # 監査AM兼務業務のセクションIDと監査PM兼務業務のセクションID
         dispending_section_id = 1  # 調剤室専属業務のセクションID
-        
+
         eligible_staff = [
             staff for staff in self.staff.index
             if dispending_section_id in self.eligible_sections.get(staff,[])
         ]
+        if 4 <= self.month <= 7 and "同期変数" in self.staff.columns:
+            eligible_staff = [
+                staff
+                for staff in eligible_staff
+                if not (
+                    pd.notna(self.staff.loc[staff, "同期変数"])
+                    and self.staff.loc[staff, "同期変数"] == 0
+                )
+            ]
         if len(eligible_staff) < 2:
             print("⚠️ 監査の公平性ペナルティを計算するには、調剤室に対応可能なスタッフが2名以上必要です。")
             return []
