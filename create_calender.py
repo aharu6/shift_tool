@@ -25,7 +25,7 @@ def _hope_codes(value):
 
 
 def _full_day_display_hope(value, work_status):
-    """終日希望の転記可否と表示文字列を決める（#170）。
+    """終日希望の転記可否と表示文字列を決める（#170、表示統一は#35）。
 
     - 当直不可のみ（×・当×・当直不可）、当直希望のみ（◎・当・当直）、
       希望なし（なし）は転記しない。当直不可を出勤した日に書くと
@@ -33,14 +33,20 @@ def _full_day_display_hope(value, work_status):
       区別がつかなくなるため
     - 出勤希望（出・出勤とその複合）は実際に出勤した日だけ転記し、
       出×・×出・出当×・出◎は「出」に統一する
+    - 休暇種別は1文字に統一する（#35）: 休み（コード0）は「休」、
+      育休（コード3）は「育」、慶弔休暇（コード5）は「慶」、
+      指定休（コード14）は「指」。希望表に「指定休」と書かれた場合も
+      「指」に統一する
     - 研修（コード6）は「研」、学会（コード11）は「学会」に統一する
-    - それ以外の希望（休み・育・有など）はそのまま転記する
+    - それ以外の希望（有・産・特・夏など）はそのまま転記する
     """
     if value is None or not isinstance(value, str):
         return ' '
     normalized = normalize_hope_string(value)
     if not isinstance(normalized, str) or normalized == '':
         return ' '
+    if normalized == '指定休':
+        return '指'
     codes = _hope_codes(normalized)
     if codes in ([2], [7], [8]):
         return ' '
@@ -48,6 +54,14 @@ def _full_day_display_hope(value, work_status):
         if work_status != '出勤':
             return ' '
         return normalized if codes == [1] else '出'
+    if codes == [0]:
+        return '休'
+    if codes == [3]:
+        return '育'
+    if codes == [5]:
+        return '慶'
+    if codes == [14]:
+        return '指'
     if codes == [6]:
         return '研'
     if codes == [11]:

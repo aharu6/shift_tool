@@ -136,7 +136,7 @@ def test_leave_hopes_are_transcribed_and_red(tmp_path, monkeypatch):
         [{"Name": "A", "1": "有", "2": "育休"}],
     )
     assert _cell(path, "A", 1) == ("有", RED)
-    assert _cell(path, "A", 2) == ("育休", RED)
+    assert _cell(path, "A", 2) == ("育", RED)
 
 
 @pytest.mark.parametrize(
@@ -148,6 +148,28 @@ def test_gakkai_kenshu_display_is_unified(tmp_path, monkeypatch, hope, expected)
     path = _run_save_results(
         tmp_path, monkeypatch,
         [{"Name": "A", "日付": 1, "当直": "なし", "勤務状態": "出勤"}],
+        [{"Name": "A", "1": hope}],
+    )
+    assert _cell(path, "A", 1) == (expected, RED)
+
+
+@pytest.mark.parametrize(
+    ("hope", "expected"),
+    [
+        ("休み", "休"),
+        ("育休", "育"),
+        ("育", "育"),
+        ("慶弔休暇", "慶"),
+        ("慶", "慶"),
+        ("指", "指"),
+        ("指定休", "指"),
+    ],
+)
+def test_leave_display_is_unified(tmp_path, monkeypatch, hope, expected):
+    # 書き出し時は休暇種別を1文字に統一する（#35）
+    path = _run_save_results(
+        tmp_path, monkeypatch,
+        [{"Name": "A", "日付": 1, "当直": "なし", "勤務状態": "非出勤"}],
         [{"Name": "A", "1": hope}],
     )
     assert _cell(path, "A", 1) == (expected, RED)
