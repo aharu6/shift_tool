@@ -14,8 +14,11 @@ def _write_staff_file(tmp_path, frame, header_row):
 
 @pytest.mark.parametrize("header_row", [0, 1])
 def test_read_staff_conditions_with_either_header_row(tmp_path, header_row):
-    expected = pd.DataFrame({"Name": ["A", "B"], "Floor": [8, 9]})
-    path = _write_staff_file(tmp_path, expected, header_row)
+    written = pd.DataFrame({"Name": ["A", "B"], "Floor": [8, 9]})
+    path = _write_staff_file(tmp_path, written, header_row)
+    # 読み込み時の型クリーニング（#47）で、str 列の Floor は
+    # 数値の 8 / 9 が文字列の "8" / "9" に統一されて返る
+    expected = pd.DataFrame({"Name": ["A", "B"], "Floor": ["8", "9"]})
     pd.testing.assert_frame_equal(read_staff_conditions(path), expected)
 
 

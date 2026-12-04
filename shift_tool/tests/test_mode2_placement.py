@@ -17,10 +17,13 @@ from optimizer.mode2.mode2 import Mode2Optimizer
 @pytest.mark.parametrize("header_row", [0, 1])
 def test_mode2_reads_staff_conditions_with_either_header_row(tmp_path, header_row):
     path = tmp_path / "staff.xlsx"
-    expected = pd.DataFrame({"Name": ["A", "B"], "Floor": [8, 9]})
+    written = pd.DataFrame({"Name": ["A", "B"], "Floor": [8, 9]})
     with pd.ExcelWriter(path) as writer:
-        expected.to_excel(writer, sheet_name="member_list", index=False, startrow=header_row)
+        written.to_excel(writer, sheet_name="member_list", index=False, startrow=header_row)
 
+    # 読み込み時の型クリーニング（#47）で、str 列の Floor は
+    # 数値の 8 / 9 が文字列の "8" / "9" に統一されて返る
+    expected = pd.DataFrame({"Name": ["A", "B"], "Floor": ["8", "9"]})
     pd.testing.assert_frame_equal(Mode2Optimizer._read_staff_conditions(path), expected)
 
 
