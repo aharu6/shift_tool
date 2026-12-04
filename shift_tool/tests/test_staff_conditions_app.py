@@ -24,6 +24,7 @@ from staff_conditions.app import (
     filter_indices,
     month_options,
     prepare_records_for_save,
+    records_to_frame,
     sort_records,
 )
 from staff_conditions.staff_conditions_json import (
@@ -242,3 +243,45 @@ def test_app_starts_and_shows_editor():
     app = AppTest.from_file(str(APP_PATH)).run()
     assert not app.exception
     assert len(app.data_editor) == 1
+
+
+# ---------- records_to_frame（表示用 DataFrame の bool 列統一） ----------
+
+
+def _frame_record(**overrides):
+    """表示用フレーム確認のための最小レコードを作る。"""
+    record = {name: None for name in COLUMN_NAMES}
+    record.update({"Name": "山田", "年月": "2026-12"})
+    record.update(overrides)
+    return record
+
+
+def test_records_to_frame_unifies_bool_columns():
+    """bool 列は 1.0 / 0.0 / None / True が混ざっても bool 型になる。
+
+    チェックボックス表示（CheckboxColumn）は列が bool 型でないと
+    効かないため、表示用フレームでは必ず揃える。空白は False。
+    """
+    frame = records_to_frame(
+        [
+            _frame_record(緩和回診=1.0),
+            _frame_record(緩和回診=0.0),
+            _frame_record(緩和回診=None),
+            _frame_record(緩和回診=True),
+        ]
+    )
+    assert str(frame["緩和回診"].dtype) == "bool"
+    assert frame["緩和回診"].tolist() == [True, False, False, True]
+
+
+def test_records_to_frame_keeps_other_columns():
+    """bool 列以外の列（int・str）は表示用変換の対象外。"""
+    frame = records_to_frame([_frame_record(同期変数=3, Floor="調剤")])
+    assert frame["同期変数"].tolist() == [3]
+    assert frame["Floor"].tolist() == ["調剤"]
+
+
+def test_records_to_frame_rejects_unknown_bool_value():
+    """bool 列に変換できない値があれば黙って通さずエラーにする。"""
+    with pytest.raises(ValueError):
+        records_to_frame([_frame_record(緩和回診="yes")])
