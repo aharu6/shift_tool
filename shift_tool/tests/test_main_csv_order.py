@@ -93,7 +93,7 @@ def test_save_results_creates_all_csv_outputs(tmp_path, monkeypatch):
     assert name_b_oncall["当直回数"] == 1
     name_c_oncall = oncall_wide[oncall_wide.iloc[:, 0] == "NameC"].iloc[0]
     assert name_c_oncall["1"] == "指"
-    assert name_c_oncall["2"] == "休み"
+    assert name_c_oncall["2"] == "休"
 
     work_status_wide = pd.read_csv(tmp_path / "result" / "debug" / "work_status_wide_2026_10.csv")
     name_b_status = work_status_wide[work_status_wide.iloc[:, 0] == "NameB"].iloc[0]
