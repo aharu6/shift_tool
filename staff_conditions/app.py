@@ -303,8 +303,51 @@ def records_to_frame(records):
     """レコード一覧を、エディタ表示用の DataFrame に変換する。
 
     列の並びは COLUMN_NAMES（スタッフ条件の正式な列定義の順）にそろえる。
+
+    bool 列（当直・各種フラグ）は、表示の前に必ず bool 型へ揃える。
+    JSON の値が None（未入力）だったり、Excel 取り込み由来の
+    1.0 / 0.0 だったりすると、列が数値や混在型のままになり、
+    build_column_config でチェックボックスを指定しても
+    チェックボックスとして表示されないため。揃え方は読み込み側の
+    型クリーニング（#47）と同じで、空白は False にする。
     """
-    return pd.DataFrame(records, columns=COLUMN_NAMES)
+    frame = pd.DataFrame(records, columns=COLUMN_NAMES)
+    for column in COLUMNS:
+        if column["type"] != "bool":
+            continue
+        name = column["name"]
+        frame[name] = pd.Series(
+            [_frame_bool_value(value) for value in frame[name]],
+            index=frame.index,
+            dtype=bool,
+        )
+    return frame
+
+
+def _frame_bool_value(value):
+    """表示用に、bool 列の1セルの値を True / False に揃える。
+
+    対応する表記: True/False、1・0、1.0・0.0、"TRUE"・"FALSE"、
+    "1"・"0"。空白（None・NaN・空文字）は False（対象でない）。
+    それ以外の値は、黙って真偽を決めず ValueError にする。
+    """
+    if _is_empty_cell(value):
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+        raise ValueError(f"真偽値に変換できない値です: {value!r}")
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("true", "1"):
+            return True
+        if text in ("false", "0"):
+            return False
+    raise ValueError(f"真偽値に変換できない値です: {value!r}")
 
 
 def build_column_config():
