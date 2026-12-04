@@ -20,7 +20,7 @@ class ShiftOptimizer(BaseShiftOptimizer):
     
     def __init__(
         self,year,month,holidays,staff_list_df,hope_list,
-        mode1_attendance_list, master_requests=None,
+        mode1_attendance_list, master_requests=None, jisshu_requests=None,
     ):
         """
         mode2シフト最適化
@@ -66,6 +66,8 @@ class ShiftOptimizer(BaseShiftOptimizer):
         self.concurrent_shifts = {}
         self.master_requests = set(master_requests or ())
         self.master_shifts = {}
+        self.jisshu_requests = set(jisshu_requests or ())
+        self.jisshu_shifts = {}
         self.objective_terms = []
         for staff in self.staff.index:
             for day in range(1, self.days + 1):
@@ -113,6 +115,9 @@ class ShiftOptimizer(BaseShiftOptimizer):
                 for period in ("AM", "PM"):
                     self.master_shifts[(staff, day, period)] = self.model.NewBoolVar(
                         f"master_{staff}_{day}_{period}"
+                    )
+                    self.jisshu_shifts[(staff, day, period)] = self.model.NewBoolVar(
+                        f"jisshu_{staff}_{day}_{period}"
                     )
                     
                     
@@ -237,6 +242,7 @@ class ShiftOptimizer(BaseShiftOptimizer):
         self.meeting_constraints.apply()
         self.concurrent_constraints.apply()
         self.add_master_assignments()
+        self.add_jisshu_assignments()
         self.add_concurrent_time_conflicts()
         self.finalize_objective()
 
@@ -266,6 +272,7 @@ class ShiftOptimizer(BaseShiftOptimizer):
                         for section in sections:
                             self.model.Add(self.concurrent_shifts[(staff, day, section)] == 0)
                         self.model.Add(self.master_shifts[(staff, day, period)] == 0)
+                        self.model.Add(self.jisshu_shifts[(staff, day, period)] == 0)
 
     def add_master_assignments(self):
         for staff in self.staff.index:
@@ -276,6 +283,21 @@ class ShiftOptimizer(BaseShiftOptimizer):
                     self.model.Add(var == int((staff, day, period) in self.master_requests))
                     periods.append(var)
                 self.model.AddMaxEquality(self.concurrent_shifts[(staff, day, 16)], periods)
+
+    def add_jisshu_assignments(self):
+        """実習の希望どおりに配置する（#255）。
+
+        実習は希望表に載ってこないため、mode2 の実行時にその場で
+        収集した希望（jisshu_requests: (スタッフ, 日, AM/PM) の集合）
+        どおりに配置する。希望がある時間帯は必ず配置し、希望が
+        無い時間帯は配置しない（マスター管理の add_master_assignments
+        と同じ方式）。終日希望は AM・PM の両方として収集されている。
+        """
+        for staff in self.staff.index:
+            for day in range(1, self.days + 1):
+                for period in ("AM", "PM"):
+                    var = self.jisshu_shifts[(staff, day, period)]
+                    self.model.Add(var == int((staff, day, period) in self.jisshu_requests))
 
     def add_concurrent_time_conflicts(self):
         """時間帯が確定している兼務同士の重複を禁止する。"""
@@ -311,6 +333,21 @@ class ShiftOptimizer(BaseShiftOptimizer):
                 if weekday == 5:
                     self.model.Add(master_am + self.concurrent_shifts[(staff, day, 11)] <= 1)
                     self.model.Add(master_am + self.shifts[(staff, day, 3)] <= 1)
+                # 実習もマスター管理と同じく、同時間帯の兼務業務とは
+                # 重ならない（#255）
+                jisshu_am = self.jisshu_shifts[(staff, day, "AM")]
+                jisshu_pm = self.jisshu_shifts[(staff, day, "PM")]
+                self.model.Add(jisshu_am + master_am + sum(
+                    self.concurrent_shifts[(staff, day, section)]
+                    for section in morning
+                ) <= 1)
+                self.model.Add(jisshu_pm + master_pm + sum(
+                    self.concurrent_shifts[(staff, day, section)]
+                    for section in afternoon
+                ) <= 1)
+                if weekday == 5:
+                    self.model.Add(jisshu_am + self.concurrent_shifts[(staff, day, 11)] <= 1)
+                    self.model.Add(jisshu_am + self.shifts[(staff, day, 3)] <= 1)
         
     def solve_with_fallback(self,max_time_seconds=60.0):
         """

@@ -760,6 +760,10 @@ def test_known_simultaneous_duties_are_incompatible():
         ("A", 1, period): optimizer.model.NewBoolVar(f"master_{period}")
         for period in ("AM", "PM")
     }
+    optimizer.jisshu_shifts = {
+        ("A", 1, period): optimizer.model.NewBoolVar(f"jisshu_{period}")
+        for period in ("AM", "PM")
+    }
     optimizer.add_concurrent_time_conflicts()
     optimizer.model.Add(optimizer.concurrent_shifts["A", 1, 4] == 1)
     optimizer.model.Add(optimizer.concurrent_shifts["A", 1, 5] == 1)
@@ -795,6 +799,10 @@ def test_saturday_chemo_allows_master_pm_but_not_am():
             ("A", day, p): optimizer.model.NewBoolVar(f"master_{day}_{p}")
             for day in range(1, 7) for p in ("AM", "PM")
         }
+        optimizer.jisshu_shifts = {
+            ("A", day, p): optimizer.model.NewBoolVar(f"jisshu_{day}_{p}")
+            for day in range(1, 7) for p in ("AM", "PM")
+        }
         optimizer.shifts = {
             ("A", day, 3): optimizer.model.NewBoolVar(f"admission_{day}")
             for day in range(1, 7)
@@ -820,6 +828,10 @@ def test_extended_december_time_conflicts_use_actual_january_weekday():
         }
         optimizer.master_shifts = {
             ("A", day, period): optimizer.model.NewBoolVar(f"master_{day}_{period}")
+            for day in range(1, 35) for period in ("AM", "PM")
+        }
+        optimizer.jisshu_shifts = {
+            ("A", day, period): optimizer.model.NewBoolVar(f"jisshu_{day}_{period}")
             for day in range(1, 35) for period in ("AM", "PM")
         }
         optimizer.shifts = {
@@ -1336,3 +1348,90 @@ def test_weekday_chemo_minimum_drops_to_three_during_maternity_leave():
     solver = cp_model.CpSolver()
     assert solver.Solve(constraint.model) == cp_model.OPTIMAL
     assert _chemo_count(solver, constraint, 1) == 3
+
+
+# ---------- 実習希望の収集と配置（#255） ----------
+
+
+def _jisshu_optimizer_stub(**overrides):
+    """実習希望収集テスト用の、入力検証に必要な最小限の optimizer。"""
+    stub = SimpleNamespace(
+        days=30,
+        staff=pd.DataFrame(index=["A", "B"]),
+        get_attendance_status=lambda staff, day: True,
+        get_period_attendance_status=lambda staff, day, period: True,
+        concurrent_constraints=SimpleNamespace(
+            get_eligible_sections={"A": [20], "B": []},
+            _get_hope_value=lambda staff, day, default: 7,
+            _hope_matches=lambda value, targets: value in targets,
+        ),
+    )
+    for key, value in overrides.items():
+        setattr(stub, key, value)
+    return stub
+
+
+def test_jisshu_request_collects_periods_and_full_day(monkeypatch):
+    """資格のない人は弾かれ、終日はAM・PMの両方として登録される。"""
+    optimizer = _jisshu_optimizer_stub()
+    responses = iter(["B", "A", "6", "終日", "A", "7", "AM", ""])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(responses))
+    assert Mode2Optimizer._read_jisshu_requests(optimizer) == {
+        ("A", 6, "AM"), ("A", 6, "PM"), ("A", 7, "AM")
+    }
+
+
+def test_jisshu_request_rejects_full_day_when_period_unavailable(monkeypatch, capsys):
+    """PM出勤でない日に終日は登録できず、AMだけなら登録できる。"""
+    optimizer = _jisshu_optimizer_stub(
+        get_period_attendance_status=lambda staff, day, period: period == "AM",
+    )
+    responses = iter(["A", "6", "終日", "A", "6", "AM", ""])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(responses))
+    assert Mode2Optimizer._read_jisshu_requests(optimizer) == {("A", 6, "AM")}
+    assert "指定時間帯は出勤可能ではありません" in capsys.readouterr().out
+
+
+def _jisshu_shift_optimizer(jisshu_requests):
+    """実習配置の制約確認用に、1日分だけの ShiftOptimizer を作る。"""
+    staff = pd.DataFrame(
+        {"Floor": [8], "実習": [True], "ポリファーマシーチーム": [True]},
+        index=["A"],
+    )
+    hope = pd.DataFrame("", index=staff.index, columns=range(1, 31))
+    optimizer = ShiftOptimizer(
+        year=2026, month=6, holidays=[], staff_list_df=staff,
+        hope_list=hope, mode1_attendance_list=hope.copy(),
+        jisshu_requests=jisshu_requests,
+    )
+    optimizer.days = 1
+    optimizer.create_variables()
+    return optimizer
+
+
+def test_jisshu_assignment_follows_requests():
+    """希望した時間帯だけ実習に配置され、希望が無ければ配置されない。"""
+    optimizer = _jisshu_shift_optimizer({("A", 1, "AM")})
+    optimizer.add_jisshu_assignments()
+    solver = cp_model.CpSolver()
+    assert solver.Solve(optimizer.model) == cp_model.OPTIMAL
+    assert solver.Value(optimizer.jisshu_shifts["A", 1, "AM"]) == 1
+    assert solver.Value(optimizer.jisshu_shifts["A", 1, "PM"]) == 0
+
+
+def test_jisshu_assignment_conflicts_with_concurrent_duties():
+    """実習と同じ時間帯には、他の兼務業務（NST回診など）を重ねない。"""
+    optimizer = _jisshu_shift_optimizer({("A", 1, "AM")})
+    optimizer.add_jisshu_assignments()
+    optimizer.add_concurrent_time_conflicts()
+    # NST回診（兼務2、午前のグループ）を強制しても実習と重ならない
+    optimizer.model.Add(optimizer.concurrent_shifts["A", 1, 2] == 0)
+    solver = cp_model.CpSolver()
+    assert solver.Solve(optimizer.model) == cp_model.OPTIMAL
+    assert solver.Value(optimizer.jisshu_shifts["A", 1, "AM"]) == 1
+    # 実習とNSTを両方強制すると解なしになる
+    optimizer2 = _jisshu_shift_optimizer({("A", 1, "AM")})
+    optimizer2.add_jisshu_assignments()
+    optimizer2.add_concurrent_time_conflicts()
+    optimizer2.model.Add(optimizer2.concurrent_shifts["A", 1, 2] == 1)
+    assert cp_model.CpSolver().Solve(optimizer2.model) == cp_model.INFEASIBLE
