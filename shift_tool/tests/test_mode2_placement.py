@@ -12,6 +12,7 @@ from optimizer.mode2.concurrent_shift.meeting_constraints import MeetingConstrai
 from optimizer.mode2.primary_shift.weekly_placement_optimizer import WeeklyPlacementOptimizer
 from optimizer.mode2.shift_optimizer import ShiftOptimizer
 from optimizer.mode2.mode2 import Mode2Optimizer
+from optimizer.method.baseshiftoptimizer import BaseShiftOptimizer
 
 
 @pytest.mark.parametrize("header_row", [0, 1])
@@ -1435,3 +1436,108 @@ def test_jisshu_assignment_conflicts_with_concurrent_duties():
     optimizer2.add_concurrent_time_conflicts()
     optimizer2.model.Add(optimizer2.concurrent_shifts["A", 1, 2] == 1)
     assert cp_model.CpSolver().Solve(optimizer2.model) == cp_model.INFEASIBLE
+
+
+# ---------- 月間シフト表の表示記号（#180） ----------
+
+
+def _monthly_mark_optimizer(floor="調剤", hope=7):
+    """月間表示記号テスト用の、必要最小限の optimizer。"""
+    return SimpleNamespace(
+        staff=pd.DataFrame(
+            {"Floor": [floor], "Floor2": [None], "Floor3": [None]},
+            index=["A"],
+        ),
+        _normalize_attendance_mark=BaseShiftOptimizer._normalize_attendance_mark,
+        concurrent_constraints=SimpleNamespace(
+            _get_hope_value=lambda staff, day, default: hope,
+        ),
+    )
+
+
+def test_monthly_mark_oncall_and_day_after():
+    optimizer = _monthly_mark_optimizer()
+    assert Mode2Optimizer._monthly_display_mark(optimizer, "A", 1, "調剤室", "◎") == ("◎", False)
+    assert Mode2Optimizer._monthly_display_mark(optimizer, "A", 1, "調剤室", "○") == ("○", False)
+
+
+def test_monthly_mark_outpatient_shows_only_oncall():
+    """外来スタッフは◎のみで、当直明け○も希望も出さない。"""
+    optimizer = _monthly_mark_optimizer(floor="外来", hope=14)
+    assert Mode2Optimizer._monthly_display_mark(optimizer, "A", 1, "休み", "◎") == ("◎", False)
+    assert Mode2Optimizer._monthly_display_mark(optimizer, "A", 1, "休み", "○") == ("", False)
+    assert Mode2Optimizer._monthly_display_mark(optimizer, "A", 1, "休み", "") == ("", False)
+
+
+def test_monthly_mark_training_and_conference_from_primary():
+    optimizer = _monthly_mark_optimizer()
+    assert Mode2Optimizer._monthly_display_mark(optimizer, "A", 1, "研修", "") == ("研", True)
+    assert Mode2Optimizer._monthly_display_mark(optimizer, "A", 1, "学会", "") == ("学", True)
+
+
+@pytest.mark.parametrize(
+    ("attendance", "hope", "mark"),
+    [("休", 0, "休"), ("育", 3, "育"), ("有", 4, "有"), ("慶", 5, "慶"),
+     ("産", 12, "産"), ("特", 13, "特"), ("夏", 15, "夏"),
+     ("学会", 11, "学"), ("出", 1, ""), ("", 7, "")],
+)
+def test_monthly_mark_from_attendance_marks(attendance, hope, mark):
+    """希望由来の記号は出勤表から引き継ぎ、赤字になる。"""
+    optimizer = _monthly_mark_optimizer(hope=hope)
+    assert Mode2Optimizer._monthly_display_mark(
+        optimizer, "A", 1, "調剤室", attendance
+    ) == (mark, bool(mark))
+
+
+def test_monthly_mark_assigned_designated_holiday_is_not_red():
+    """mode1が割り当てた指（希望なし）は表示するが赤字にしない。"""
+    optimizer = _monthly_mark_optimizer(hope=7)
+    assert Mode2Optimizer._monthly_display_mark(
+        optimizer, "A", 1, "調剤室", "指"
+    ) == ("指", False)
+    optimizer = _monthly_mark_optimizer(hope=14)
+    assert Mode2Optimizer._monthly_display_mark(
+        optimizer, "A", 1, "調剤室", "指"
+    ) == ("指", True)
+
+
+def test_monthly_mark_half_day_marks():
+    """半日希望は表記のまま出し、出のみの半日記号は空白にする。"""
+    optimizer = _monthly_mark_optimizer(hope=[4, 1])
+    assert Mode2Optimizer._monthly_display_mark(
+        optimizer, "A", 1, "調剤室", "AM有PM出"
+    ) == ("AM有PM出", True)
+    optimizer = _monthly_mark_optimizer(hope=7)
+    assert Mode2Optimizer._monthly_display_mark(
+        optimizer, "A", 1, "調剤室", "AM出PM出"
+    ) == ("", False)
+
+
+def test_mk_monthly_shift_schedule_writes_wide_table(tmp_path):
+    """月間表はスタッフ×日付の横持ちで、曜日行と記号が入る。"""
+    rows = []
+    for name, marks in (("A", {1: "◎", 2: "指"}), ("B", {1: "", 2: "有"})):
+        for day in (1, 2):
+            rows.append({
+                "Name": name, "日付": day,
+                "月間表示": marks[day],
+                "月間表示_赤": marks[day] in {"指", "有"},
+            })
+    result_file = CalendarCreator.mk_monthly_shift_schedule(
+        pd.DataFrame(rows), 2026, 6, tmp_path, holidays=[],
+    )
+    assert result_file.name == "Shift_month_2026_06.xlsx"
+    frame = pd.read_excel(result_file)
+    assert frame.iloc[0, 0] == "曜日"
+    assert frame.iloc[0, 1] == "月"  # 2026-06-01は月曜
+    body = frame.iloc[1:].set_index("Name")
+    assert body.loc["A", 1] == "◎"
+    assert body.loc["A", 2] == "指"
+    assert body.loc["B", 2] == "有"
+    # 最も右側に集計列が付く
+    assert body.loc["A", "指定休"] == 1
+    assert body.loc["A", "有給休暇"] == 0
+    assert body.loc["B", "指定休"] == 0
+    assert body.loc["B", "有給休暇"] == 1
+    assert body.loc["A", "研修・学会"] == 0
+    assert body.loc["A", "産前産後・育児休業"] == 0

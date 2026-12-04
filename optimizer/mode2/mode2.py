@@ -172,6 +172,64 @@ class Mode2Optimizer:
             requests |= new_requests
             print(f"登録: {name} {day}日 {unit}")
 
+    # 月間シフト表（#180）で表示する希望コードと記号の対応
+    _MONTHLY_HOPE_MARKS = {
+        0: "休", 3: "育", 4: "有", 5: "慶", 6: "研", 11: "学",
+        12: "産", 13: "特", 14: "指", 15: "夏",
+    }
+
+    @staticmethod
+    def _monthly_display_mark(optimizer, staff, day, primary_name, attendance_value):
+        """月間シフト表（#180）の1セルの表示記号と赤字要否を決める。
+
+        表示するのは次の記号だけで、通常の出勤日と出勤希望（出）は
+        空白にする（2026-12-04 決定）:
+        - ◎（当直）・○（当直明け）: mode1出勤表の記号から
+        - 研・学: mode2が専属配置した研修（28）・学会（29）から
+        - 指・有・休・育・慶・産・特・夏と半日希望（AM有PM出など）:
+          mode1出勤表の記号を引き継ぐ（割り当てられた指も含む）。
+          学会は「学」の1文字に変える
+        外来スタッフは当直（◎）のみ表示し、当直明け（○）も出さない。
+        希望由来の記号は赤字にする（mode1の月間表 #176 と同じ考え方。
+        当直希望が通った日の◎、当直明け希望の○も赤字。割り当てられた
+        指は希望由来ではないので赤字にしない）。
+        戻り値は (記号, 赤字にするか) のタプル。
+        """
+        normalized = optimizer._normalize_attendance_mark(attendance_value)
+        hope = optimizer.concurrent_constraints._get_hope_value(
+            staff, day, default=7
+        )
+        hope_codes = hope if isinstance(hope, (list, tuple)) else [hope]
+
+        staff_row = optimizer.staff.loc[staff]
+        floors = {
+            staff_row.get("Floor"), staff_row.get("Floor2"),
+            staff_row.get("Floor3"),
+        }
+        if "外来" in floors or 9 in floors:
+            return ("◎", 8 in hope_codes) if normalized.endswith("◎") else ("", False)
+        if normalized.endswith("◎"):
+            return "◎", 8 in hope_codes
+        if normalized.endswith("○"):
+            return "○", 16 in hope_codes
+        if primary_name == "研修":
+            return "研", True
+        if primary_name == "学会":
+            return "学", True
+
+        # ここからは mode1 出勤表の記号を引き継ぐ。出勤表には
+        # 希望の記号だけでなく、mode1 が割り当てた指定休（指）も
+        # 含まれているため、希望だけから組み立てると指が大幅に
+        # 減ってしまう（2026-12-04 の12月検証で判明）。
+        # 出のみの記号（出・AM出PM出など）は空白にする。
+        if not normalized.replace("AM", "").replace("PM", "").replace("出", ""):
+            return "", False
+        mark = "学" if normalized == "学会" else normalized
+        red = any(
+            code in Mode2Optimizer._MONTHLY_HOPE_MARKS for code in hope_codes
+        )
+        return mark, red
+
     def mode2_adjust_shift():
         """
         出勤有無調整後の週間配置を決めるモードの処理を行う関数
@@ -395,15 +453,21 @@ class Mode2Optimizer:
                         optimizer.concurrent_shifts[(staff, day, section)]
                     )
                 ]
-                
+                primary_name = (
+                    PRIMARY_SECTIONS[primary_assignments[0]]
+                    if primary_assignments
+                    else "休み"
+                )
+                monthly_mark, monthly_red = Mode2Optimizer._monthly_display_mark(
+                    optimizer, staff, day, primary_name, attendance_value
+                )
+
                 shift_result.append({
                     "Name":staff,
                     "日付":day,
-                    "専属業務":(
-                        PRIMARY_SECTIONS[primary_assignments[0]]
-                        if primary_assignments
-                        else "休み"
-                    ),
+                    "専属業務": primary_name,
+                    "月間表示": monthly_mark,
+                    "月間表示_赤": monthly_red,
                     "兼務業務": ",".join(concurrent_assignments),
                     "半休": (
                         # 研修（28）・学会（29）の日は終日そのセクションが
@@ -465,4 +529,13 @@ class Mode2Optimizer:
             weekly_dir,
             staff_info = optimizer.staff
     )
+        # 月間シフト表もあわせて出力する（#180）
+        monthly_file = CalendarCreator.mk_monthly_shift_schedule(
+            pd.DataFrame(shift_result),
+            year,
+            month,
+            weekly_dir,
+            holidays=holidays,
+        )
+        print(f"月間シフト表を出力しました: {monthly_file}")
     

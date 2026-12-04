@@ -994,6 +994,60 @@ class CalendarCreator:
         return files
 
 
+    @staticmethod
+    def mk_monthly_shift_schedule(df_result: pd.DataFrame, year: int, month: int, weekly_dir: Path, holidays=()):
+        """mode2の結果から月間シフト表を書き出す（#180）。
+
+        行=スタッフ（mode1の出勤表と同じ並び）、列=日付で、冒頭に
+        曜日行を付ける。各セルの記号は mode2 側で決めた「月間表示」
+        列（◎・○・指・有・休・育・慶・産・特・夏・研・学のみ、
+        通常の出勤日は空白）を使い、希望由来の記号は赤字にする
+        （「月間表示_赤」列）。土日祝の色付けはmode1の月間表と
+        同じ（#78）。ファイル名は Shift_month_YYYY_MM.xlsx で、
+        週間予定表と同じフォルダに出力する。
+
+        最も右側には集計列（指定休・有給休暇・研修・学会・
+        産前産後・育児休業）を追加する。集計は当月の日付列だけを
+        数え、翌月へのはみ出し列（12月の1月1日分など）は含めない。
+        半日の指・有（AM指PM出など）は1件として数える。
+        """
+        wide = _pivot_staff_day_wide(df_result, '月間表示', '')
+        dates = _calendar_dates_from_days(
+            pd.Series(list(wide.columns)), year, month
+        )
+        weekday_names = ['月', '火', '水', '木', '金', '土', '日']
+        weekdays = pd.Series(
+            [weekday_names[d.weekday()] for d in dates],
+            index=wide.columns,
+        )
+        frame = _add_calendar_header_rows(wide, weekdays)
+        # 最も右側に集計列を追加する（当月分のみ、はみ出し列は除く）
+        last_day = calendar.monthrange(year, month)[1]
+        current = wide[[day for day in wide.columns if day <= last_day]]
+        counts = pd.DataFrame({
+            '指定休': current.apply(
+                lambda row: sum('指' in str(v) for v in row), axis=1),
+            '有給休暇': current.apply(
+                lambda row: sum('有' in str(v) for v in row), axis=1),
+            '研修・学会': current.isin(['研', '学']).sum(axis=1),
+            '産前産後・育児休業': current.isin(['産', '育']).sum(axis=1),
+        })
+        staff_names = frame.iloc[2:, 0].tolist()
+        for label in counts.columns:
+            frame[label] = [label, ''] + [
+                int(counts.loc[name, label]) for name in staff_names
+            ]
+        monthly_file = weekly_dir / f"Shift_month_{year}_{month:02d}.xlsx"
+        frame.to_excel(monthly_file, index=False, header=False)
+        red_cells = {
+            (str(row['Name']), int(row['日付']))
+            for _, row in df_result.iterrows()
+            if row.get('月間表示_赤') and str(row.get('月間表示', '')).strip()
+        }
+        _apply_hope_red_font(monthly_file, red_cells)
+        _apply_weekend_fills(monthly_file, year, month, holidays)
+        return monthly_file
+
     def mk_staffing_shortage_report(shortage_rows, year: int, month: int, weekly_dir: Path, reason_rows=None):
         """配置不足レポートを週間予定表と同じフォルダに出力する（#156）。
 
