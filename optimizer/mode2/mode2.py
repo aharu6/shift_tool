@@ -117,6 +117,61 @@ class Mode2Optimizer:
             requests.add(request)
             print(f"登録: {name} {day}日 {period}")
 
+    @staticmethod
+    def _read_jisshu_requests(optimizer):
+        """実習の希望をその場で収集する（#255）。
+
+        実習は希望表に載ってこない（あるとすれば「出」のみ）ため、
+        マスター管理と同じく、mode2 の実行時にユーザーへ誰がいつ
+        必要か尋ねて収集する。単位（AM / PM / 終日）は入力時に
+        ユーザーに選んでもらう。終日は AM・PM の両方の希望として
+        登録する。希望が収集できれば、そのとおり配置される
+        （add_jisshu_assignments）。
+        """
+        requests = set()
+        constraint = optimizer.concurrent_constraints
+        print("実習の希望を入力してください。スタッフ名はフルネームで入力し、空欄にすると終了します。")
+        while True:
+            name = normalize_staff_name(input("スタッフ名（フルネーム、空欄で終了）: "))
+            if not name:
+                return requests
+            if name not in optimizer.staff.index:
+                print("エラー: スタッフが見つかりません。再入力してください。")
+                continue
+            if 20 not in constraint.get_eligible_sections.get(name, []):
+                print("エラー: 実習の資格がありません。再入力してください。")
+                continue
+            day_text = input(f"{name} の日付: ").strip()
+            if not day_text.isdigit() or not 1 <= int(day_text) <= optimizer.days:
+                print("エラー: 対象月の日付を入力してください。")
+                continue
+            day = int(day_text)
+            unit = input("時間帯（AM/PM/終日）: ").strip().upper()
+            if unit in {"AM", "PM"}:
+                periods = (unit,)
+            elif unit == "終日":
+                periods = ("AM", "PM")
+            else:
+                print("エラー: AM、PMまたは終日を入力してください。")
+                continue
+            hope = constraint._get_hope_value(name, day, default=7)
+            if (
+                not optimizer.get_attendance_status(name, day)
+                or any(
+                    not optimizer.get_period_attendance_status(name, day, period)
+                    for period in periods
+                )
+                or constraint._hope_matches(hope, {0, 3, 5, 6, 11})
+            ):
+                print("エラー: 指定時間帯は出勤可能ではありません。再入力してください。")
+                continue
+            new_requests = {(name, day, period) for period in periods}
+            if new_requests & requests:
+                print("エラー: 同じ希望は既に入力されています。")
+                continue
+            requests |= new_requests
+            print(f"登録: {name} {day}日 {unit}")
+
     def mode2_adjust_shift():
         """
         出勤有無調整後の週間配置を決めるモードの処理を行う関数
@@ -287,6 +342,7 @@ class Mode2Optimizer:
             optimizer.create_variables()
             optimizer._init_constraints()
             optimizer.master_requests = Mode2Optimizer._read_master_requests(optimizer)
+            optimizer.jisshu_requests = Mode2Optimizer._read_jisshu_requests(optimizer)
             optimizer.apply_all_constraints()
             
             status,solver,failure_reasons = optimizer.solve_with_fallback()
@@ -296,9 +352,11 @@ class Mode2Optimizer:
                 "エラー: 解が見つかりませんでした"
                 f"({solver.StatusName(status)}:{failure_reasons})"
             )
-            if status != cp_model.INFEASIBLE or not optimizer.master_requests:
+            if status != cp_model.INFEASIBLE or not (
+                optimizer.master_requests or optimizer.jisshu_requests
+            ):
                 return
-            choice = input("マスター管理の希望を再入力しますか？（y/n）: ").strip().lower()
+            choice = input("マスター管理・実習の希望を再入力しますか？（y/n）: ").strip().lower()
             if choice != "y":
                 return
         
@@ -363,6 +421,10 @@ class Mode2Optimizer:
                     "マスター時間帯": ",".join(
                         period for period in ("AM", "PM")
                         if solver.Value(optimizer.master_shifts[(staff, day, period)])
+                    ),
+                    "実習時間帯": ",".join(
+                        period for period in ("AM", "PM")
+                        if solver.Value(optimizer.jisshu_shifts[(staff, day, period)])
                     ),
                     "当直":(
                         "当直担当"

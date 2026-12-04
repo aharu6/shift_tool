@@ -789,13 +789,36 @@ class CalendarCreator:
         ict_rows['専属業務'] = 'ICT回診'
         week_df = pd.concat([week_df, ict_rows], ignore_index=True)
         if 'マスター時間帯' in source_df.columns:
-            for period in ('AM', 'PM'):
-                master_rows = source_df[
-                    source_df['マスター時間帯'].str.contains(period, na=False)
-                ].copy()
+            master_periods = source_df['マスター時間帯'].fillna('')
+            has_am = master_periods.str.contains('AM', na=False)
+            has_pm = master_periods.str.contains('PM', na=False)
+            # 終日（AM・PM両方）の希望は、名前を2回出さず
+            # 「終日＋名前」で1行だけ出す（実習も同じ扱い）
+            full_day_rows = source_df[has_am & has_pm].copy()
+            full_day_rows['専属業務'] = 'マスター管理'
+            full_day_rows['Name'] = '終日' + full_day_rows['Name'].astype(str)
+            week_df = pd.concat([week_df, full_day_rows], ignore_index=True)
+            for period, period_mask in (('AM', has_am), ('PM', has_pm)):
+                master_rows = source_df[period_mask & ~(has_am & has_pm)].copy()
                 master_rows['専属業務'] = 'マスター管理'
                 master_rows['Name'] = period + master_rows['Name'].astype(str)
                 week_df = pd.concat([week_df, master_rows], ignore_index=True)
+        # 実習もマスター管理と同じ経路で専用の行に出す（#255）
+        # ただし終日（AM・PM両方）の希望は、名前を2回出さず
+        # 「終日＋名前」で1行だけ出す
+        if '実習時間帯' in source_df.columns:
+            jisshu_periods = source_df['実習時間帯'].fillna('')
+            has_am = jisshu_periods.str.contains('AM', na=False)
+            has_pm = jisshu_periods.str.contains('PM', na=False)
+            full_day_rows = source_df[has_am & has_pm].copy()
+            full_day_rows['専属業務'] = '実習'
+            full_day_rows['Name'] = '終日' + full_day_rows['Name'].astype(str)
+            week_df = pd.concat([week_df, full_day_rows], ignore_index=True)
+            for period, period_mask in (('AM', has_am), ('PM', has_pm)):
+                jisshu_rows = source_df[period_mask & ~(has_am & has_pm)].copy()
+                jisshu_rows['専属業務'] = '実習'
+                jisshu_rows['Name'] = period + jisshu_rows['Name'].astype(str)
+                week_df = pd.concat([week_df, jisshu_rows], ignore_index=True)
         yakushin_rows = source_df[source_df['兼務業務'].str.contains('薬審', na=False)].copy()
         yakushin_rows['専属業務'] = '薬審'
         week_df = pd.concat([week_df, yakushin_rows], ignore_index=True)
