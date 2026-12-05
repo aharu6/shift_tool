@@ -18,7 +18,7 @@ def build_hope_day_column_map(columns, year, month, days):
                 day_value = int(stripped)
             elif stripped.endswith("日") and stripped[:-1].isdigit():
                 day_value = int(stripped[:-1])
-            elif month == 12 and days > 31 and re.fullmatch(r"[1-3]\.1", stripped):
+            elif month == 12 and days > 31 and re.fullmatch(r"[1-5]\.1", stripped):
                 day_value = 31 + int(stripped[0])
         else:
             parsed = pd.to_datetime(column, errors="coerce")
