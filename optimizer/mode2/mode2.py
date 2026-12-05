@@ -18,6 +18,25 @@ from config.concurrent_sections import CONCURRENT_SECTIONS
 
 iDir = os.path.abspath(os.path.join(os.path.dirname(__file__),'..','..'))
 
+def renumber_attendance_day_columns(frame):
+    """mode1出勤表の日付列を、列の位置から通し番号（1, 2, 3, …）に付け直す。
+
+    mode1の月間表は、翌月へはみ出す列を実際の日付（1・2・3）で
+    表示するため（#247）、見出しの値のままでは通し番号32以降の列を
+    特定できない。日付列は Name 列の後ろに1日から順に並んでいる
+    前提で、位置から付け直す。旧形式（見出しが通し番号）のファイル
+    でも結果は同じになる。
+    """
+    columns = list(frame.columns)
+    name_position = columns.index("Name")
+    for offset, position in enumerate(
+        range(name_position + 1, len(columns)), start=1
+    ):
+        columns[position] = offset
+    frame.columns = columns
+    return frame
+
+
 def build_staffing_shortage_rows(optimizer, solver):
     """
     解けたソルバーから配置不足レポート用の行を作成する（#156）。
@@ -363,6 +382,10 @@ class Mode2Optimizer:
         mode1_attendance_list = pd.read_excel(attendance_path, skiprows=[1])
         if "Name" not in mode1_attendance_list.columns:
             raise ValueError(f"{attendance_path} に Name 列がありません")
+        # 日付列は見出しの値ではなく列の位置で通し番号に付け直す（#247）
+        mode1_attendance_list = renumber_attendance_day_columns(
+            mode1_attendance_list
+        )
         #31日分までの列に絞る、該当月が28日までなら28日までの列、30日までなら30日までの列に絞る
         mode1_attendance_list = limit_schedule_input_columns(
             mode1_attendance_list, month

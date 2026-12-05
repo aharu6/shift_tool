@@ -160,7 +160,25 @@ def _apply_weekly_wrap_text(excel_path):
     workbook.save(excel_path)
 
 
-def _apply_weekend_fills(excel_path, year, month, holidays):
+def _day_to_column(sheet, days=None):
+    """日番号（通し番号）→列番号の対応を作る。
+
+    days（列の並び順どおりの通し番号リスト）が渡された場合は、
+    列の位置から対応付ける。表示ラベルは翌月分が 1・2・3 のように
+    当月の日と重複するため（#247）、ラベルの値からは対応付けできない。
+    days が無い場合は、1行目の整数ラベルをそのまま通し番号とみなす
+    （従来形式のファイル用）。
+    """
+    if days is not None:
+        return {int(day): index + 2 for index, day in enumerate(days)}
+    return {
+        cell.value: cell.column
+        for cell in sheet[1]
+        if isinstance(cell.value, int)
+    }
+
+
+def _apply_weekend_fills(excel_path, year, month, holidays, days=None):
     """土曜列に青、日曜・祝日列にピンクの背景色を付ける（#78）。
 
     職場の決定済み勤務表の色付けに合わせる:
@@ -198,11 +216,7 @@ def _apply_weekend_fills(excel_path, year, month, holidays):
     # リッチテキスト（赤字部分）を、読み込み直しで消さないため。
     workbook = load_workbook(excel_path, rich_text=True)
     sheet = workbook.active
-    day_to_column = {
-        cell.value: cell.column
-        for cell in sheet[1]
-        if isinstance(cell.value, int)
-    }
+    day_to_column = _day_to_column(sheet, days)
     for day, column in day_to_column.items():
         target_date = date_from_day_number(year, month, day)
         is_year_end_closure = (
@@ -224,7 +238,7 @@ def _apply_weekend_fills(excel_path, year, month, holidays):
     workbook.save(excel_path)
 
 
-def _apply_hope_red_font(excel_path, red_cells, red_parts=None):
+def _apply_hope_red_font(excel_path, red_cells, red_parts=None, days=None):
     """希望由来の表示セルに赤フォントを付ける（#176）。
 
     red_cells は (スタッフ名, 日番号) の集合で、セル全体を赤くする。
@@ -241,11 +255,7 @@ def _apply_hope_red_font(excel_path, red_cells, red_parts=None):
 
     workbook = load_workbook(excel_path)
     sheet = workbook.active
-    day_to_column = {
-        cell.value: cell.column
-        for cell in sheet[1]
-        if isinstance(cell.value, int)
-    }
+    day_to_column = _day_to_column(sheet, days)
     red_font = Font(color='FFFF0000')
     for row in sheet.iter_rows(min_row=3):
         name = row[0].value
@@ -306,17 +316,32 @@ def _pivot_staff_day_wide(
 def _add_calendar_header_rows(
     wide: pd.DataFrame,
     weekdays: pd.Series,
+    year: int = None,
+    month: int = None,
 ) -> pd.DataFrame:
-    """日付行・曜日行をスタッフ行の前に追加する。"""
+    """日付行・曜日行をスタッフ行の前に追加する。
+
+    日付行のラベルは、year/month が渡された場合は実際の日付の「日」に
+    する。12月のように翌月へはみ出す列（通し番号32以降）は翌月の
+    日付として 32→1、33→2、34→3 のように表示する（#247）。
+    year/month が省略された場合は通し番号のまま表示する。
+    """
     weekday_row = weekdays.reindex(wide.columns)
     if weekday_row.isna().any():
         missing_days = weekday_row[weekday_row.isna()].index.tolist()
         raise ValueError(f"曜日が設定されていない日付があります: {missing_days}")
 
+    if year is not None and month is not None:
+        day_labels = _calendar_dates_from_days(
+            pd.Series(list(wide.columns)), year, month
+        ).dt.day.tolist()
+    else:
+        day_labels = wide.columns.tolist()
+
     staff_rows = wide.reset_index()
     header_rows = pd.DataFrame(
         [
-            ['Name', *wide.columns.tolist()],
+            ['Name', *day_labels],
             ['曜日', *weekday_row.tolist()],
         ],
         columns=staff_rows.columns,
@@ -660,6 +685,8 @@ class CalendarCreator:
             work_status_calendar = _add_calendar_header_rows(
                 work_status_wide,
                 weekday,
+                year,
+                month,
             )
         
             work_status_calendar.to_csv(
@@ -677,13 +704,17 @@ class CalendarCreator:
                     header=False,
                 )
             _apply_hope_red_font(
-                work_status_wide_excel_path, hope_red_cells, hope_red_parts
+                work_status_wide_excel_path,
+                hope_red_cells,
+                hope_red_parts,
+                days=list(work_status_wide.columns),
             )
             _apply_weekend_fills(
                 work_status_wide_excel_path,
                 year,
                 month,
                 getattr(optimizer, "holidays", []),
+                days=list(work_status_wide.columns),
             )
 
     def _cleanup_weekly_df(week_df: pd.DataFrame, staff_info=None,year:int=None,month:int=None,) -> pd.DataFrame:
@@ -1020,7 +1051,7 @@ class CalendarCreator:
             [weekday_names[d.weekday()] for d in dates],
             index=wide.columns,
         )
-        frame = _add_calendar_header_rows(wide, weekdays)
+        frame = _add_calendar_header_rows(wide, weekdays, year, month)
         # 最も右側に集計列を追加する（当月分のみ、はみ出し列は除く）
         last_day = calendar.monthrange(year, month)[1]
         current = wide[[day for day in wide.columns if day <= last_day]]
@@ -1044,8 +1075,12 @@ class CalendarCreator:
             for _, row in df_result.iterrows()
             if row.get('月間表示_赤') and str(row.get('月間表示', '')).strip()
         }
-        _apply_hope_red_font(monthly_file, red_cells)
-        _apply_weekend_fills(monthly_file, year, month, holidays)
+        _apply_hope_red_font(
+            monthly_file, red_cells, days=list(wide.columns)
+        )
+        _apply_weekend_fills(
+            monthly_file, year, month, holidays, days=list(wide.columns)
+        )
         return monthly_file
 
     def mk_staffing_shortage_report(shortage_rows, year: int, month: int, weekly_dir: Path, reason_rows=None):
