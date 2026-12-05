@@ -37,6 +37,8 @@ def test_monthly_appearance_matches_mode1_layout(tmp_path):
     assert sheet["A1"].value is None
     assert sheet["B1"].value == "12月"
     assert sheet["B1"].font.bold is True
+    assert sheet["B1"].alignment.horizontal == "center"
+    assert sheet["B1"].alignment.vertical == "center"
     assert sheet["B2"].value == "指定休：10日"
     assert sheet["B3"].value == "A"
     # 「学会」は表示幅4なので7pt（#235と同じ対応）

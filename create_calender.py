@@ -569,7 +569,12 @@ def _apply_monthly_appearance(excel_path, year, month, columns, count_columns=()
                     if font is not None:
                         font.rFont = 'ＭＳ Ｐゴシック'
                         font.sz = font_size
-            if cell.column <= 2:
+            if cell.row == 1 and cell.column == 2:
+                # B1の作成月（「12月」）はセルの中央に置く
+                cell.alignment = Alignment(
+                    horizontal='center', vertical='center'
+                )
+            elif cell.column <= 2:
                 cell.alignment = Alignment(vertical='center')
             elif cell.row == 1 and cell.column in count_positions:
                 cell.alignment = Alignment(
