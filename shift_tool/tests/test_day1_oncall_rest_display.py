@@ -38,8 +38,8 @@ def _cell(xlsx_path, name, day):
         if cell.value == day:
             day_column = cell.column
     for row in sheet.iter_rows(min_row=3):
-        if row[0].value == name:
-            return sheet.cell(row=row[0].row, column=day_column).value
+        if row[1].value == name:
+            return sheet.cell(row=row[1].row, column=day_column).value
     raise AssertionError(f"{name} の行が見つからない")
 
 

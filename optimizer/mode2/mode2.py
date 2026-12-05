@@ -37,6 +37,40 @@ def renumber_attendance_day_columns(frame):
     return frame
 
 
+def read_mode1_attendance_list(path):
+    """mode1出勤表を読み、Name列と通し番号の日付列を持つ表にする。
+
+    新形式（#243）は先頭が空白列で、B1に「12月」、B2に
+    「指定休：10日」と入り、スタッフ行の下に空行と見出しの
+    繰り返しがある。旧形式（A1がName）も読めるようにし、
+    どちらの形式でも日付列は列の位置から通し番号に付け直す。
+    """
+    raw = pd.read_excel(path, header=None)
+    if raw.shape[0] >= 2 and raw.shape[1] >= 3:
+        month_label = str(raw.iloc[0, 1]).strip()
+        offrequest_label = str(raw.iloc[1, 1]).strip()
+        if month_label.endswith("月") and (
+            offrequest_label.startswith("指定休")
+            or offrequest_label in {"", "nan", "None"}
+        ):
+            body = raw.iloc[2:, 1:].copy()
+            names = body.iloc[:, 0]
+            valid = names.notna() & names.astype(str).str.strip().ne("")
+            cutoff = len(body)
+            for position, is_valid in enumerate(valid):
+                if not is_valid:
+                    cutoff = position
+                    break
+            body = body.iloc[:cutoff].copy()
+            body.columns = ["Name", *range(1, body.shape[1])]
+            return body.reset_index(drop=True)
+
+    frame = pd.read_excel(path, skiprows=[1])
+    if "Name" not in frame.columns:
+        raise ValueError(f"{path} に Name 列がありません")
+    return renumber_attendance_day_columns(frame)
+
+
 def build_staffing_shortage_rows(optimizer, solver):
     """
     解けたソルバーから配置不足レポート用の行を作成する（#156）。
@@ -384,13 +418,8 @@ class Mode2Optimizer:
             print("エラー: mode1で作成したスタッフの出勤・非出勤リストが選択されませんでした")
             return
         attendance_path = mode1_attendance_list
-        mode1_attendance_list = pd.read_excel(attendance_path, skiprows=[1])
-        if "Name" not in mode1_attendance_list.columns:
-            raise ValueError(f"{attendance_path} に Name 列がありません")
-        # 日付列は見出しの値ではなく列の位置で通し番号に付け直す（#247）
-        mode1_attendance_list = renumber_attendance_day_columns(
-            mode1_attendance_list
-        )
+        # 新形式（#243）と旧形式のどちらも読み、日付列は位置で通し番号化する
+        mode1_attendance_list = read_mode1_attendance_list(attendance_path)
         #31日分までの列に絞る、該当月が28日までなら28日までの列、30日までなら30日までの列に絞る
         mode1_attendance_list = limit_schedule_input_columns(
             mode1_attendance_list, month

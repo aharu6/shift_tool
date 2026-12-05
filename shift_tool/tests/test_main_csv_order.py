@@ -2,6 +2,7 @@ import pandas as pd
 import pytest
 
 from create_calender import CalendarCreator, _pivot_staff_day_wide
+from optimizer.mode2.mode2 import read_mode1_attendance_list
 
 
 def test_pivot_staff_day_wide_keeps_staff_input_order():
@@ -129,8 +130,8 @@ def test_save_results_half_day_marks_match_actual_work_status(
 
     CalendarCreator().save_results(result, hopes, optimizer, 2026, 10)
 
-    attendance = pd.read_excel(
-        tmp_path / "result" / "work_status_wide_2026_10.xlsx", skiprows=[1]
+    attendance = read_mode1_attendance_list(
+        tmp_path / "result" / "work_status_wide_2026_10.xlsx"
     ).fillna("").set_index("Name")
     assert attendance.loc["A", 1] == expected
 
@@ -163,8 +164,8 @@ def test_save_results_oncall_marks_take_priority_over_half_day_hopes(tmp_path, m
 
     CalendarCreator().save_results(result, hopes, optimizer, 2026, 10)
 
-    attendance = pd.read_excel(
-        tmp_path / "result" / "work_status_wide_2026_10.xlsx", skiprows=[1]
+    attendance = read_mode1_attendance_list(
+        tmp_path / "result" / "work_status_wide_2026_10.xlsx"
     ).set_index("Name")
     assert attendance.loc["A", 1] == "AM有PM出◎"
     assert attendance.loc["A", 2] == "○"
@@ -191,8 +192,8 @@ def test_save_results_preserves_selected_periods_with_oncall(
         {"Floor": [1], "Floor2": [None], "Floor3": [None]}, index=["A"]
     ))
     CalendarCreator().save_results(result, hopes, optimizer, 2026, 10)
-    attendance = pd.read_excel(
-        tmp_path / "result" / "work_status_wide_2026_10.xlsx", skiprows=[1]
+    attendance = read_mode1_attendance_list(
+        tmp_path / "result" / "work_status_wide_2026_10.xlsx"
     ).fillna("").set_index("Name")
     assert attendance.loc["A", 1] == expected
     mode2 = ShiftOptimizer.__new__(ShiftOptimizer)
@@ -240,7 +241,7 @@ def test_save_results_extended_december_keeps_january_hopes_and_counts(
     assert wide["当直回数"] == 1
     assert wide["翌1月当直回数"] == 2
     calendar = pd.read_excel(tmp_path / "result" / "work_status_wide_2026_12.xlsx", header=None)
-    assert calendar.iloc[1, 32:35].tolist() == ["金", "土", "日"]
+    assert calendar.iloc[1, 33:36].tolist() == ["金", "土", "日"]
 
 
 def test_save_results_rejects_missing_january_hope_columns(tmp_path, monkeypatch):
