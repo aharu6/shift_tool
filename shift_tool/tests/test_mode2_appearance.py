@@ -100,6 +100,33 @@ def test_monthly_header_repeated_above_5f(tmp_path):
     assert sheet["C5"].border.bottom.style == "medium"
 
 
+def test_monthly_staff_sorted_by_sync_overall(tmp_path):
+    """mode2月間表の行が全体で同期変数の降順に並ぶ（Floor順なし）。"""
+    rows = [
+        {"Name": name, "日付": day, "月間表示": "", "月間表示_赤": False}
+        for name in ("C", "A", "B", "D")
+        for day in (1, 2)
+    ]
+    staff = pd.DataFrame(
+        {
+            "Floor": [10, 6, 5, 3],
+            "主任以上": [True, False, False, False],
+            "同期変数": [1, 3, 2, None],
+        },
+        index=["A", "B", "C", "D"],
+    )
+    result_file = CalendarCreator.mk_monthly_shift_schedule(
+        pd.DataFrame(rows), 2026, 12, tmp_path, holidays=[], staff=staff,
+    )
+    sheet = openpyxl.load_workbook(result_file).active
+    # 同期変数 3→2→1、空欄のDは最後。主任・Floorでは並ばない
+    assert [sheet.cell(row, 2).value for row in range(3, 7)] == [
+        "B", "C", "A", "D",
+    ]
+    # Floor順ではないので5F見出し行は入らない
+    assert sheet.max_row == 9
+
+
 def test_monthly_spillover_columns_do_not_overwrite_first_days(tmp_path):
     """翌月分の表示ラベル1〜3が当月1〜3日の列幅・赤字を上書きしない。"""
     rows = [
