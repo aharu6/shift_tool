@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from create_calender import CalendarCreator
+from optimizer.mode2.mode2 import read_mode1_attendance_list
 
 RED = "FFFF0000"
 
@@ -31,8 +32,8 @@ def _run(tmp_path, monkeypatch, row, hope):
     sheet = workbook.active
     day_column = [c.column for c in sheet[1] if c.value == 1][0]
     for r in sheet.iter_rows(min_row=3):
-        if r[0].value == row["Name"]:
-            cell = sheet.cell(row=r[0].row, column=day_column)
+        if r[1].value == row["Name"]:
+            cell = sheet.cell(row=r[1].row, column=day_column)
             color = cell.font.color.rgb if cell.font and cell.font.color else None
             return ("" if cell.value is None else cell.value), color, path
     raise AssertionError("スタッフ行が見つからない")
@@ -131,7 +132,7 @@ def test_split_day_mark_is_read_back_by_mode2(tmp_path, monkeypatch):
         _base_row(AM勤務=0, PM勤務=1),
         "AM有PM出",
     )
-    attendance = pd.read_excel(path, skiprows=[1]).fillna("").set_index("Name")
+    attendance = read_mode1_attendance_list(path).fillna("").set_index("Name")
     mode2 = ShiftOptimizer.__new__(ShiftOptimizer)
     mode2.mode1_attendance_list = attendance
     mode2.hope_input = pd.DataFrame({"1": ["AM有PM出"]}, index=["A"])

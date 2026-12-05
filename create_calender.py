@@ -245,14 +245,17 @@ def _apply_weekend_fills(excel_path, year, month, holidays, columns=None):
     workbook.save(excel_path)
 
 
-def _apply_hope_red_font(excel_path, red_cells, red_parts=None, columns=None):
+def _apply_hope_red_font(
+    excel_path, red_cells, red_parts=None, columns=None, name_column=1
+):
     """希望由来の表示セルに赤フォントを付ける（#176）。
 
     red_cells は (スタッフ名, 日番号) の集合で、セル全体を赤くする。
     red_parts は (スタッフ名, 日番号) → 赤くする部分文字列のリストで、
     半日希望のうち希望で指定された時間帯だけを赤くする場合に使う。
     1行目が日番号行、2行目が曜日行、3行目以降がスタッフ行という
-    出勤表の形式を前提とする。
+    出勤表の形式を前提とする。name_column はスタッフ名の列番号で、
+    先頭に空白列があるmode1月間表では2になる（#243）。
     """
     if not red_cells and not red_parts:
         return
@@ -265,12 +268,15 @@ def _apply_hope_red_font(excel_path, red_cells, red_parts=None, columns=None):
     day_to_column = _day_to_column(sheet, columns)
     red_font = Font(color='FFFF0000')
     for row in sheet.iter_rows(min_row=3):
-        name = row[0].value
+        if len(row) < name_column:
+            continue
+        name_cell = row[name_column - 1]
+        name = name_cell.value
         if name is None:
             continue
         for day, column in day_to_column.items():
             key = (str(name), day)
-            cell = sheet.cell(row=row[0].row, column=column)
+            cell = sheet.cell(row=name_cell.row, column=column)
             if key in red_parts and isinstance(cell.value, str):
                 rich = _rich_text_with_red(cell.value, red_parts[key])
                 if rich is not None:
@@ -280,6 +286,123 @@ def _apply_hope_red_font(excel_path, red_cells, red_parts=None, columns=None):
                 cell.font = red_font
             elif key in red_cells:
                 cell.font = red_font
+    workbook.save(excel_path)
+
+
+def _apply_mode1_monthly_appearance(excel_path, year, month, columns):
+    """mode1月間表の見た目を職場の決定済み勤務表に合わせる（#243）。
+
+    前提の表形式は、先頭が空白列、次がスタッフ名列、その後ろに
+    日付列が並び、スタッフ行の下に空行を挟んで日付・曜日行を
+    繰り返す形。フォントはＭＳ Ｐゴシック11pt（B1の月表示だけ
+    太字）、行高は21pt（区切りの空行は8pt）、日付列幅は3.58で
+    日付セルをほぼ正方形にし、名前列の両側など要所の罫線を
+    太線（medium）にする。ただしA列の罫線は右側だけにする。
+    赤字（#176）と土日色付け（#78）は
+    先に付けておき、この関数では色を保ったまま書式だけ整える。
+    """
+    if not Path(excel_path).exists():
+        return
+    from copy import copy
+
+    from openpyxl import load_workbook
+    from openpyxl.cell.rich_text import CellRichText
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    workbook = load_workbook(excel_path, rich_text=True)
+    sheet = workbook.active
+    max_row = sheet.max_row
+    max_column = sheet.max_column
+    separator_row = max_row - 2
+    footer_date_row = max_row - 1
+    footer_weekday_row = max_row
+    staff_last_row = separator_row - 1
+    day_to_column = _day_to_column(sheet, columns)
+    month_last_day = calendar.monthrange(year, month)[1]
+    spillover_columns = [
+        column for day, column in day_to_column.items() if day > month_last_day
+    ]
+    spillover_start = min(spillover_columns) if spillover_columns else None
+
+    sheet.column_dimensions['A'].width = 2.87
+    sheet.column_dimensions['B'].width = 12.87
+    for column in day_to_column.values():
+        sheet.column_dimensions[get_column_letter(column)].width = 3.58
+    for row in range(1, max_row + 1):
+        sheet.row_dimensions[row].height = 8 if row == separator_row else 21
+
+    thin = Side(style='thin')
+    medium = Side(style='medium')
+
+    def border_for(row, column):
+        # A列は右側の罫線だけを残す。
+        if column == 1:
+            return Border(right=medium)
+        left = thin
+        right = thin
+        top = thin
+        bottom = thin
+        # 名前列（B列）の両側は太線。区切り行と下部見出しでは
+        # 実物に合わせて左側・区切り行の右側を細線に戻す。
+        if column == 2 and row <= staff_last_row:
+            left = medium
+            right = medium
+        elif column == 2 and row >= footer_date_row:
+            right = medium
+        if column == 3 and row != separator_row:
+            left = medium
+        if spillover_start is not None and row != separator_row:
+            if column == spillover_start:
+                left = medium
+            if column == spillover_start - 1:
+                right = medium
+        if row == 1 and column >= 2:
+            top = medium
+        if row == 2 and column >= 2:
+            bottom = medium
+        if row == staff_last_row and column >= 2:
+            bottom = medium
+        if row == separator_row and column >= 3:
+            top = medium
+            bottom = medium
+        if row == footer_date_row and column >= 3:
+            top = medium
+        if row == footer_weekday_row and column >= 3:
+            bottom = medium
+        return Border(left=left, right=right, top=top, bottom=bottom)
+
+    for row in sheet.iter_rows(min_row=1, max_row=max_row, max_col=max_column):
+        for cell in row:
+            color = copy(cell.font.color) if cell.font else None
+            cell.font = Font(
+                name='ＭＳ Ｐゴシック',
+                size=11,
+                bold=(cell.row == 1 and cell.column == 2),
+                color=color,
+            )
+            if isinstance(cell.value, CellRichText):
+                for block in cell.value:
+                    font = getattr(block, 'font', None)
+                    if font is not None:
+                        font.rFont = 'ＭＳ Ｐゴシック'
+                        font.sz = 11
+            if cell.column <= 2:
+                cell.alignment = Alignment(vertical='center')
+            else:
+                cell.alignment = Alignment(horizontal='center', vertical='bottom')
+            cell.border = border_for(cell.row, cell.column)
+            if cell.row == separator_row:
+                cell.fill = PatternFill(fill_type=None)
+
+    sheet.page_setup.orientation = 'portrait'
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 1
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_margins.left = 0.25
+    sheet.page_margins.right = 0.25
+    sheet.page_margins.top = 0.75
+    sheet.page_margins.bottom = 0.75
     workbook.save(excel_path)
 
 
@@ -373,6 +496,10 @@ def _add_calendar_header_rows(
     weekdays: pd.Series,
     year: int = None,
     month: int = None,
+    leading_blank_column: bool = False,
+    month_label=None,
+    offrequest_label=None,
+    footer: bool = False,
 ) -> pd.DataFrame:
     """日付行・曜日行をスタッフ行の前に追加する。
 
@@ -380,6 +507,11 @@ def _add_calendar_header_rows(
     する。12月のように翌月へはみ出す列（通し番号32以降）は翌月の
     日付として 32→1、33→2、34→3 のように表示する（#247）。
     year/month が省略された場合は通し番号のまま表示する。
+
+    leading_blank_column が真の場合は先頭に空白列を足し、名前列の
+    見出しを month_label（例「12月」）と offrequest_label
+    （例「指定休：10日」）にする（#243）。footer が真の場合は
+    スタッフ行の下に空行を挟んで日付・曜日行を繰り返す。
     """
     weekday_row = weekdays.reindex(wide.columns)
     if weekday_row.isna().any():
@@ -394,14 +526,31 @@ def _add_calendar_header_rows(
         day_labels = wide.columns.tolist()
 
     staff_rows = wide.reset_index()
-    header_rows = pd.DataFrame(
-        [
+    if leading_blank_column:
+        staff_rows.insert(0, '', None)
+        header_values = [
+            [None, month_label, *day_labels],
+            [None, offrequest_label, *weekday_row.tolist()],
+        ]
+    else:
+        header_values = [
             ['Name', *day_labels],
             ['曜日', *weekday_row.tolist()],
-        ],
-        columns=staff_rows.columns,
-    )
-    return pd.concat([header_rows, staff_rows], ignore_index=True)
+        ]
+    header_rows = pd.DataFrame(header_values, columns=staff_rows.columns)
+    frame = pd.concat([header_rows, staff_rows], ignore_index=True)
+    if footer:
+        prefix = [None, None] if leading_blank_column else [None]
+        footer_rows = pd.DataFrame(
+            [
+                [None] * len(staff_rows.columns),
+                [*prefix, *day_labels],
+                [*prefix, *weekday_row.tolist()],
+            ],
+            columns=staff_rows.columns,
+        )
+        frame = pd.concat([frame, footer_rows], ignore_index=True)
+    return frame
 
 
 class CalendarCreator:
@@ -756,9 +905,29 @@ class CalendarCreator:
                 header=False,
                 encoding='utf-8-sig',
             )
+            # Excelは職場の決定済み勤務表の形式で書き出す（#243）。
+            # 先頭は空白列、B1に作成月、B2に指定休数、末尾に見出しを繰り返す。
+            offrequest_day = getattr(optimizer, 'offrequest_day', None)
+            if offrequest_day is None:
+                offrequest_label = None
+            else:
+                offrequest_text = (
+                    f'{float(offrequest_day):f}'.rstrip('0').rstrip('.')
+                )
+                offrequest_label = f'指定休：{offrequest_text}日'
+            work_status_display = _add_calendar_header_rows(
+                work_status_wide,
+                weekday,
+                year,
+                month,
+                leading_blank_column=True,
+                month_label=f'{month}月',
+                offrequest_label=offrequest_label,
+                footer=True,
+            )
             work_status_wide_excel_path = result_dir / f'work_status_wide_{year}_{month:02d}.xlsx'
             with pd.ExcelWriter(work_status_wide_excel_path, engine='openpyxl') as writer:
-                work_status_calendar.to_excel(
+                work_status_display.to_excel(
                     writer,
                     sheet_name='Sheet1',
                     index=False,
@@ -768,14 +937,21 @@ class CalendarCreator:
                 work_status_wide_excel_path,
                 hope_red_cells,
                 hope_red_parts,
-                columns=list(work_status_calendar.columns),
+                columns=list(work_status_display.columns),
+                name_column=2,
             )
             _apply_weekend_fills(
                 work_status_wide_excel_path,
                 year,
                 month,
                 getattr(optimizer, "holidays", []),
-                columns=list(work_status_calendar.columns),
+                columns=list(work_status_display.columns),
+            )
+            _apply_mode1_monthly_appearance(
+                work_status_wide_excel_path,
+                year,
+                month,
+                columns=list(work_status_display.columns),
             )
 
     def _cleanup_weekly_df(week_df: pd.DataFrame, staff_info=None,year:int=None,month:int=None,) -> pd.DataFrame:
