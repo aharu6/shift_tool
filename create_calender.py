@@ -1645,7 +1645,7 @@ class CalendarCreator:
             #指定した行だけ出力されるので、「休み」や「明け」は出力されない
             #末尾には other_sections のうち表に存在するセクションを、
             #それぞれ独立した行として other_sections の定義順に並べる（#212）
-            row_order = ['調剤室','監査_AM','監査_PM','化療','1-2階','3階','4階','5階','入退院センター','RI','医療安全・感染管理','AST','DI','課長業務','課長','部長','感染管理,AST','外来（当直記載のみ）']
+            row_order = ['調剤室','監査_AM','監査_PM','化療','1-2階','3階','4階','5階','入退院センター','RI','医療安全・感染管理','AST','DI','課長業務','課長','感染管理,AST','外来（当直記載のみ）']
             row_order += [
                 section for section in other_sections
                 if section in week_df.index

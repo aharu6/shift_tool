@@ -85,7 +85,9 @@ class WeeklyPlacementOptimizer(BaseConstraint):
                         eligible_sections = []
 
                     if self._get_weekday(day) == 6 or self._is_holiday(day):
-                        if 26 in eligible_sections:
+                        if 14 in eligible_sections:
+                            eligible_sections = [14]
+                        elif 26 in eligible_sections:
                             eligible_sections = [26]
                         elif 25 in eligible_sections:
                             eligible_sections = [25]
@@ -96,6 +98,19 @@ class WeeklyPlacementOptimizer(BaseConstraint):
                                 section for section in eligible_sections
                                 if section in {3, 4, 5, 6, 7, 8, 9, 14, 16}
                             ]
+
+                    # 部長（26）と医療安全・感染管理（14）の両方に
+                    # 配置できる人は、曜日によらず医療安全・感染管理へ
+                    # 入れる（#278）。実物の週間予定表に部長行が無いため
+                    # 部長配置自体をやめる。医療安全・感染管理には
+                    # 配置目標人数が無いため、優先を付けないと連日
+                    # 「部長」側が選ばれ、医療安全・感染管理が空欄に
+                    # なっていた。14に入れない人だけ26を残す。
+                    if 14 in eligible_sections:
+                        eligible_sections = [
+                            section for section in eligible_sections
+                            if section != 26
+                        ]
 
                     if day==self.optimizer.porifa_tuesday:
                         if staff in porifa_members:
