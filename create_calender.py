@@ -731,6 +731,31 @@ def _sort_staff_names_for_display(names, staff):
     return [name for _, name in sorted(enumerate(names), key=sort_key)]
 
 
+def _sort_staff_names_by_sync(names, staff):
+    """スタッフ名を全体で同期変数の降順に並べ替える。
+
+    mode2月間表用（2026-12-05 本人指定）。Floor順や主任優先は
+    付けず、同期変数が大きい人から並べる。同期変数が空欄・
+    読めない人と staff に無い名前は最後に回し、同条件では
+    元の並びを保つ。
+    """
+    def sort_key(item):
+        position, name = item
+        if staff is None or name not in staff.index:
+            return (1, 0.0, position)
+        sync = staff.loc[name].get('同期変数')
+        if isinstance(sync, bool):
+            return (1, 0.0, position)
+        try:
+            if sync is None or pd.isna(sync):
+                return (1, 0.0, position)
+            return (0, -float(sync), position)
+        except (TypeError, ValueError):
+            return (1, 0.0, position)
+
+    return [name for _, name in sorted(enumerate(names), key=sort_key)]
+
+
 def _pivot_staff_day_wide(
     df: pd.DataFrame,
     value_column: Union[str, List[str]],
@@ -1642,7 +1667,7 @@ class CalendarCreator:
 
 
     @staticmethod
-    def mk_monthly_shift_schedule(df_result: pd.DataFrame, year: int, month: int, weekly_dir: Path, holidays=(), outpatient_names=(), offrequest_day=None, staff_floors=()):
+    def mk_monthly_shift_schedule(df_result: pd.DataFrame, year: int, month: int, weekly_dir: Path, holidays=(), outpatient_names=(), offrequest_day=None, staff_floors=(), staff=None):
         """mode2の結果から月間シフト表を書き出す（#180）。
 
         行=スタッフ（mode1の出勤表と同じ並び）、列=日付で、冒頭に
@@ -1664,8 +1689,17 @@ class CalendarCreator:
         （#261）。見た目はmode1月間表に合わせ、先頭に空白列、
         B1に作成月（太字）、B2に指定休数（offrequest_day が
         渡された場合）を置き、下部に見出しを繰り返す。
+        staff（スタッフ条件）を渡すと、行を全体で同期変数の
+        降順に並べ替える（Floor順なし、2026-12-05 本人指定）。
         """
         wide = _pivot_staff_day_wide(df_result, '月間表示', '')
+        if staff is not None:
+            # 全体を同期変数順にするため、Floor境目の太線と
+            # 5F上の見出し行は付けない（staff_floors は渡さない）。
+            wide = wide.reindex(
+                _sort_staff_names_by_sync(list(wide.index), staff)
+            )
+            staff_floors = ()
         suffix = {name: f"{name}(◎のみ)" for name in outpatient_names}
         wide = wide.rename(index=suffix)
         dates = _calendar_dates_from_days(

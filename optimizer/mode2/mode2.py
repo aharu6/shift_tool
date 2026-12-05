@@ -9,7 +9,7 @@ from get_previous_data import GetPreviousData
 from optimizer.method.staff_name_matching import normalize_name_index, normalize_staff_name, validate_name_alignment
 from optimizer.mode2.shift_optimizer import ShiftOptimizer
 from ortools.sat.python import cp_model
-from create_calender import CalendarCreator, _staff_floor_ids
+from create_calender import CalendarCreator
 from optimizer.method.baseshiftoptimizer import BaseShiftOptimizer
 from optimizer.method.calendar_dates import limit_schedule_input_columns
 from optimizer.method.staff_conditions import read_staff_conditions
@@ -618,12 +618,7 @@ class Mode2Optimizer:
             holidays=holidays,
             outpatient_names=outpatient_names,
             offrequest_day=attendance_offrequest_day,
-            staff_floors=_staff_floor_ids(
-                list(dict.fromkeys(
-                    row["Name"] for row in shift_result
-                )),
-                optimizer.staff,
-            ),
+            staff=optimizer.staff,
         )
         print(f"月間シフト表を出力しました: {monthly_file}")
     
