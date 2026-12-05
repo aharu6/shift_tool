@@ -289,6 +289,42 @@ def _apply_hope_red_font(
     workbook.save(excel_path)
 
 
+def _mode1_mark_font_size(value):
+    """mode1月間表の日付セルの印に付けるフォントサイズを返す（#235）。
+
+    職場の決定済み勤務表では、1文字の印は11pt、「学会」「研修」
+    「AM有」のような表示幅4の印は7pt、2行の「AM指\nPM有」は
+    6ptだった。表示幅は全角を2、半角を1として数え、改行がある
+    場合は最も長い行で判定する。対応は次のとおり。
+
+    - 表示幅2以下: 11pt
+    - 表示幅3〜4: 7pt（2行以上なら6pt）
+    - 表示幅5〜6: 6pt
+    - 表示幅7〜8: 5pt（例「AM出PM出」）
+    - 表示幅9以上: 4pt（例「AM出PM出◎」）
+    """
+    import unicodedata
+
+    text = '' if value is None else str(value)
+    lines = text.splitlines() or ['']
+    width = max(
+        sum(
+            2 if unicodedata.east_asian_width(char) in ('W', 'F') else 1
+            for char in line
+        )
+        for line in lines
+    )
+    if width <= 2:
+        return 11
+    if width <= 4:
+        return 6 if len(lines) > 1 else 7
+    if width <= 6:
+        return 6
+    if width <= 8:
+        return 5
+    return 4
+
+
 def _apply_mode1_monthly_appearance(excel_path, year, month, columns):
     """mode1月間表の見た目を職場の決定済み勤務表に合わせる（#243）。
 
@@ -298,7 +334,8 @@ def _apply_mode1_monthly_appearance(excel_path, year, month, columns):
     太字）、行高は21pt（区切りの空行は8pt）、日付列幅は3.58で
     日付セルをほぼ正方形にし、名前列の両側など要所の罫線を
     太線（medium）にする。ただしA列の罫線は右側だけにする。
-    赤字（#176）と土日色付け（#78）は
+    日付セルの印は文字の表示幅に応じてフォントを小さくする
+    （#235、_mode1_mark_font_size）。赤字（#176）と土日色付け（#78）は
     先に付けておき、この関数では色を保ったまま書式だけ整える。
     """
     if not Path(excel_path).exists():
@@ -372,12 +409,17 @@ def _apply_mode1_monthly_appearance(excel_path, year, month, columns):
             bottom = medium
         return Border(left=left, right=right, top=top, bottom=bottom)
 
+    day_columns = set(day_to_column.values())
     for row in sheet.iter_rows(min_row=1, max_row=max_row, max_col=max_column):
         for cell in row:
             color = copy(cell.font.color) if cell.font else None
+            if 3 <= cell.row <= staff_last_row and cell.column in day_columns:
+                font_size = _mode1_mark_font_size(cell.value)
+            else:
+                font_size = 11
             cell.font = Font(
                 name='ＭＳ Ｐゴシック',
-                size=11,
+                size=font_size,
                 bold=(cell.row == 1 and cell.column == 2),
                 color=color,
             )
@@ -386,7 +428,7 @@ def _apply_mode1_monthly_appearance(excel_path, year, month, columns):
                     font = getattr(block, 'font', None)
                     if font is not None:
                         font.rFont = 'ＭＳ Ｐゴシック'
-                        font.sz = 11
+                        font.sz = font_size
             if cell.column <= 2:
                 cell.alignment = Alignment(vertical='center')
             else:
