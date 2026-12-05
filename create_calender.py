@@ -8,6 +8,7 @@ import calendar
 
 import jpholiday
 import pandas as pd
+from pandas.api.types import is_integer
 
 from optimizer.method.staff_name_matching import normalize_staff_name
 from optimizer.method.calendar_dates import date_from_day_number
@@ -160,17 +161,23 @@ def _apply_weekly_wrap_text(excel_path):
     workbook.save(excel_path)
 
 
-def _day_to_column(sheet, days=None):
+def _day_to_column(sheet, columns=None):
     """日番号（通し番号）→列番号の対応を作る。
 
-    days（列の並び順どおりの通し番号リスト）が渡された場合は、
-    列の位置から対応付ける。表示ラベルは翌月分が 1・2・3 のように
-    当月の日と重複するため（#247）、ラベルの値からは対応付けできない。
-    days が無い場合は、1行目の整数ラベルをそのまま通し番号とみなす
-    （従来形式のファイル用）。
+    columns（書き出される表の列ラベルを並び順どおりに並べたリスト）が
+    渡された場合は、列の位置から対応付ける。表示ラベルは翌月分が
+    1・2・3 のように当月の日と重複するうえ（#247）、月間表では
+    集計列が日付列の途中に挟まるため（#263）、ラベルの値からは
+    対応付けできない。
+    columns が無い場合は、1行目の整数ラベルをそのまま通し番号と
+    みなす（従来形式のファイル用）。
     """
-    if days is not None:
-        return {int(day): index + 2 for index, day in enumerate(days)}
+    if columns is not None:
+        return {
+            int(label): position + 1
+            for position, label in enumerate(columns)
+            if is_integer(label)
+        }
     return {
         cell.value: cell.column
         for cell in sheet[1]
@@ -178,7 +185,7 @@ def _day_to_column(sheet, days=None):
     }
 
 
-def _apply_weekend_fills(excel_path, year, month, holidays, days=None):
+def _apply_weekend_fills(excel_path, year, month, holidays, columns=None):
     """土曜列に青、日曜・祝日列にピンクの背景色を付ける（#78）。
 
     職場の決定済み勤務表の色付けに合わせる:
@@ -216,7 +223,7 @@ def _apply_weekend_fills(excel_path, year, month, holidays, days=None):
     # リッチテキスト（赤字部分）を、読み込み直しで消さないため。
     workbook = load_workbook(excel_path, rich_text=True)
     sheet = workbook.active
-    day_to_column = _day_to_column(sheet, days)
+    day_to_column = _day_to_column(sheet, columns)
     for day, column in day_to_column.items():
         target_date = date_from_day_number(year, month, day)
         is_year_end_closure = (
@@ -238,7 +245,7 @@ def _apply_weekend_fills(excel_path, year, month, holidays, days=None):
     workbook.save(excel_path)
 
 
-def _apply_hope_red_font(excel_path, red_cells, red_parts=None, days=None):
+def _apply_hope_red_font(excel_path, red_cells, red_parts=None, columns=None):
     """希望由来の表示セルに赤フォントを付ける（#176）。
 
     red_cells は (スタッフ名, 日番号) の集合で、セル全体を赤くする。
@@ -255,7 +262,7 @@ def _apply_hope_red_font(excel_path, red_cells, red_parts=None, days=None):
 
     workbook = load_workbook(excel_path)
     sheet = workbook.active
-    day_to_column = _day_to_column(sheet, days)
+    day_to_column = _day_to_column(sheet, columns)
     red_font = Font(color='FFFF0000')
     for row in sheet.iter_rows(min_row=3):
         name = row[0].value
@@ -707,14 +714,14 @@ class CalendarCreator:
                 work_status_wide_excel_path,
                 hope_red_cells,
                 hope_red_parts,
-                days=list(work_status_wide.columns),
+                columns=list(work_status_calendar.columns),
             )
             _apply_weekend_fills(
                 work_status_wide_excel_path,
                 year,
                 month,
                 getattr(optimizer, "holidays", []),
-                days=list(work_status_wide.columns),
+                columns=list(work_status_calendar.columns),
             )
 
     def _cleanup_weekly_df(week_df: pd.DataFrame, staff_info=None,year:int=None,month:int=None,) -> pd.DataFrame:
@@ -1037,10 +1044,11 @@ class CalendarCreator:
         同じ（#78）。ファイル名は Shift_month_YYYY_MM.xlsx で、
         週間予定表と同じフォルダに出力する。
 
-        最も右側には集計列（指定休・有給休暇・研修・学会・
-        産前産後・育児休業）を追加する。集計は当月の日付列だけを
-        数え、翌月へのはみ出し列（12月の1月1日分など）は含めない。
-        半日の指・有（AM指PM出など）は1件として数える。
+        集計列（指定休・有給休暇・研修・学会・産前産後・
+        育児休業）は、作成月の最終日の列の直後に置く（#263）。
+        集計は当月の日付列だけを数え、翌月へのはみ出し列
+        （12月の1月1日分など）は含めず、はみ出し列は集計列の
+        後ろに回す。半日の指・有（AM指PM出など）は1件として数える。
 
         outpatient_names に含まれる外来スタッフは、◎のみ表示で
         あることが分かるよう、名前の後ろに「(◎のみ)」を付ける
@@ -1058,7 +1066,7 @@ class CalendarCreator:
             index=wide.columns,
         )
         frame = _add_calendar_header_rows(wide, weekdays, year, month)
-        # 最も右側に集計列を追加する（当月分のみ、はみ出し列は除く）
+        # 集計列を追加する（集計は当月分のみ、はみ出し列は除く）
         last_day = calendar.monthrange(year, month)[1]
         current = wide[[day for day in wide.columns if day <= last_day]]
         counts = pd.DataFrame({
@@ -1074,6 +1082,15 @@ class CalendarCreator:
             frame[label] = [label, ''] + [
                 int(counts.loc[name, label]) for name in staff_names
             ]
+        # 集計列は作成月の最終日の直後に置き、翌月へのはみ出し列は
+        # その後ろに回す（#263）
+        day_columns = [c for c in frame.columns if is_integer(c)]
+        frame = frame[
+            ['Name']
+            + [d for d in day_columns if d <= last_day]
+            + list(counts.columns)
+            + [d for d in day_columns if d > last_day]
+        ]
         monthly_file = weekly_dir / f"Shift_month_{year}_{month:02d}.xlsx"
         frame.to_excel(monthly_file, index=False, header=False)
         red_cells = {
@@ -1082,10 +1099,10 @@ class CalendarCreator:
             if row.get('月間表示_赤') and str(row.get('月間表示', '')).strip()
         }
         _apply_hope_red_font(
-            monthly_file, red_cells, days=list(wide.columns)
+            monthly_file, red_cells, columns=list(frame.columns)
         )
         _apply_weekend_fills(
-            monthly_file, year, month, holidays, days=list(wide.columns)
+            monthly_file, year, month, holidays, columns=list(frame.columns)
         )
         return monthly_file
 

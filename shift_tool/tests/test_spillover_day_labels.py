@@ -10,6 +10,7 @@ import openpyxl
 import pandas as pd
 
 from create_calender import (
+    CalendarCreator,
     _add_calendar_header_rows,
     _apply_hope_red_font,
     _apply_weekend_fills,
@@ -66,7 +67,7 @@ def test_red_font_lands_on_spillover_column_not_same_label_day(tmp_path):
     _make_relabeled_excel(path)
     # 通し32日（1月1日）と通し1日（12月1日）を赤くする
     _apply_hope_red_font(
-        path, {("StaffA", 32), ("StaffA", 1)}, days=DAYS
+        path, {("StaffA", 32), ("StaffA", 1)}, columns=["Name"] + DAYS
     )
     sheet = openpyxl.load_workbook(path).active
     # 通し1日は2列目、通し32日は33列目。ラベルはどちらも「1」
@@ -74,6 +75,42 @@ def test_red_font_lands_on_spillover_column_not_same_label_day(tmp_path):
     assert sheet.cell(row=3, column=33).font.color.rgb == RED
     # 赤指定のない通し2日（3列目）は赤くならない
     assert sheet.cell(row=3, column=3).font.color.rgb != RED
+
+
+def test_monthly_counts_sit_right_after_last_day_of_month(tmp_path):
+    """月間表の集計列は31日の直後、はみ出し列はその後ろ（#263）。
+
+    赤字と色付けも、集計列を挟んだ新しい列位置で正しく付く。
+    """
+    rows = []
+    for day in DAYS:
+        mark = ""
+        if day == 5:
+            mark = "指"
+        if day == 32:
+            mark = "◎"
+        rows.append({
+            "Name": "StaffA", "日付": day,
+            "月間表示": mark, "月間表示_赤": day == 32,
+        })
+    result_file = CalendarCreator.mk_monthly_shift_schedule(
+        pd.DataFrame(rows), 2026, 12, tmp_path, holidays=[],
+    )
+    sheet = openpyxl.load_workbook(result_file).active
+    header = [c.value for c in sheet[1]]
+    assert header == (
+        ["Name"] + list(range(1, 32))
+        + ["指定休", "有給休暇", "研修・学会", "産前産後・育児休業"]
+        + [1, 2, 3]
+    )
+    # 集計は12月分のみ: 通し5日（12/5）の指が1件、1月分は数えない
+    assert sheet.cell(row=3, column=33).value == 1
+    # 通し32日（1/1）の◎は集計列の後ろ（37列目）で赤字になる
+    assert sheet.cell(row=3, column=37).value == "◎"
+    assert sheet.cell(row=3, column=37).font.color.rgb == RED
+    # 通し33日（1/2）は38列目で、休業日優先のピンク
+    cell = sheet.cell(row=3, column=38)
+    assert cell.fill.fgColor.rgb == HOLIDAY
 
 
 def test_mode2_reader_renumbers_day_columns_by_position():
@@ -100,7 +137,7 @@ def test_mode2_reader_renumbers_day_columns_by_position():
 def test_weekend_fills_with_relabeled_header(tmp_path):
     path = tmp_path / "wide.xlsx"
     _make_relabeled_excel(path)
-    _apply_weekend_fills(path, 2026, 12, [], days=DAYS)
+    _apply_weekend_fills(path, 2026, 12, [], columns=["Name"] + DAYS)
     sheet = openpyxl.load_workbook(path).active
 
     def fill_rgb(column):
