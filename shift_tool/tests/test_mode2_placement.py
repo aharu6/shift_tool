@@ -1596,3 +1596,29 @@ def test_mk_monthly_shift_schedule_writes_wide_table(tmp_path):
     assert body.loc["B", "有給休暇"] == 1
     assert body.loc["A", "研修・学会"] == 0
     assert body.loc["A", "産前産後・育児休業"] == 0
+
+
+def test_mk_monthly_shift_schedule_marks_outpatient_names(tmp_path):
+    """外来スタッフの名前には「(◎のみ)」が付き、赤字もその行に付く（#261）。"""
+    rows = []
+    for name, marks in (("A", {1: "◎", 2: ""}), ("B", {1: "◎", 2: "指"})):
+        for day in (1, 2):
+            rows.append({
+                "Name": name, "日付": day,
+                "月間表示": marks[day],
+                "月間表示_赤": day == 1,
+            })
+    result_file = CalendarCreator.mk_monthly_shift_schedule(
+        pd.DataFrame(rows), 2026, 6, tmp_path, holidays=[],
+        outpatient_names={"A"},
+    )
+    frame = pd.read_excel(result_file)
+    body = frame.iloc[1:].set_index("Name")
+    assert "A(◎のみ)" in body.index
+    assert body.loc["A(◎のみ)", 1] == "◎"
+    assert body.loc["B", 2] == "指"
+    # 赤字が A(◎のみ) 行の◎セル（3行目・2列目）に付いている
+    import openpyxl
+
+    sheet = openpyxl.load_workbook(result_file).active
+    assert sheet.cell(row=3, column=2).font.color.rgb == "FFFF0000"
