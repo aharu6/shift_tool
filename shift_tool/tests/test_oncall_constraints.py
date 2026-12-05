@@ -454,6 +454,74 @@ def test_outpatient_oncall_zeroed_on_non_requested_days():
     assert cp_model.CpSolver().Solve(constraint2.model) == cp_model.INFEASIBLE
 
 
+def _make_spillover_outpatient_constraint(requests=None):
+    """12月（34日）のはみ出し期間テスト用の外来制約を作る（#265）。"""
+    constraint = _make_oncall_request_validation_constraint(
+        requests or {"G": {2: 8}, "B": {}, "C": {}},
+        days=34,
+        floors={"G": 9, "B": 1, "C": 2},
+        senior_staff={"B", "C"},
+    )
+    constraint.year, constraint.month = 2026, 12
+    constraint.model = cp_model.CpModel()
+    pairs = {
+        (a, b, day): constraint.model.NewBoolVar(f"{a}_{b}_{day}")
+        for a, b in [("B", "G"), ("C", "G"), ("B", "C")]
+        for day in (2, 33, 34)
+    }
+    constraint.optimizer.get_oncall_pair = (
+        lambda a, b, day: pairs.get((*sorted((a, b)), day))
+    )
+    constraint.monthly_oncall_counts = {}
+    constraint.add_oncall_constraints()
+    return constraint, pairs
+
+
+def test_outpatient_oncall_allowed_on_requested_day_in_december():
+    """対象月の希望日なら、はみ出し期間があっても当直に入れる（#265）。"""
+    constraint, pairs = _make_spillover_outpatient_constraint()
+    constraint.model.Add(pairs["B", "G", 2] == 1)
+    assert cp_model.CpSolver().Solve(constraint.model) in (
+        cp_model.OPTIMAL,
+        cp_model.FEASIBLE,
+    )
+
+
+def test_outpatient_oncall_zeroed_on_spillover_days():
+    """外来スタッフははみ出し期間（1月1〜3日）の当直に入らない（#265）。
+
+    はみ出し期間は希望表が無く、希望は存在しないため。
+    """
+    constraint, pairs = _make_spillover_outpatient_constraint()
+    constraint.model.Add(pairs["B", "G", 33] == 1)
+    assert cp_model.CpSolver().Solve(constraint.model) == cp_model.INFEASIBLE
+
+
+def test_outpatient_oncall_follows_spillover_requests():
+    """はみ出し日に希望があれば、その日は当直に入れる（#265）。"""
+    constraint, pairs = _make_spillover_outpatient_constraint(
+        {"G": {33: 8}, "B": {}, "C": {}}
+    )
+    constraint.model.Add(pairs["B", "G", 33] == 1)
+    assert cp_model.CpSolver().Solve(constraint.model) in (
+        cp_model.OPTIMAL,
+        cp_model.FEASIBLE,
+    )
+
+
+def test_outpatient_oncall_spillover_cap_follows_request_count():
+    """はみ出し期間の上限も希望件数まで（希望2日なら2回入れる、#265）。"""
+    constraint, pairs = _make_spillover_outpatient_constraint(
+        {"G": {33: 8, 34: 8}, "B": {}, "C": {}}
+    )
+    constraint.model.Add(pairs["B", "G", 33] == 1)
+    constraint.model.Add(pairs["C", "G", 34] == 1)
+    assert cp_model.CpSolver().Solve(constraint.model) in (
+        cp_model.OPTIMAL,
+        cp_model.FEASIBLE,
+    )
+
+
 def test_oncall_request_validation_rejects_same_floor_requesters_on_same_day():
     constraint = _make_oncall_request_validation_constraint(
         {"Staff A": {5: 8}, "Staff B": {5: 8}},
