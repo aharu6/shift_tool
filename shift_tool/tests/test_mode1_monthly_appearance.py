@@ -124,6 +124,27 @@ def test_read_mode1_attendance_list_accepts_new_and_legacy_formats(
     assert legacy_frame.loc[0, 3] == "◎"
 
 
+def test_read_mode1_attendance_list_skips_header_repeat_above_5f(tmp_path):
+    """5Fの上の日付・曜日行があっても全スタッフを読める。"""
+    path = tmp_path / "attendance.xlsx"
+    pd.DataFrame(
+        [
+            [None, "12月", 1, 2],
+            [None, "指定休：10日", "火", "水"],
+            [None, "A", "出", "指"],
+            [None, None, 1, 2],
+            [None, None, "火", "水"],
+            [None, "B", "指", "出"],
+            [None, None, None, None],
+            [None, None, 1, 2],
+            [None, None, "火", "水"],
+        ]
+    ).to_excel(path, index=False, header=False)
+    frame = read_mode1_attendance_list(path)
+    assert frame["Name"].tolist() == ["A", "B"]
+    assert frame.loc[1, 1] == "指"
+
+
 @pytest.mark.parametrize(
     ("mark", "expected"),
     [
