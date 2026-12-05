@@ -19,9 +19,15 @@ def schedule_days(year, month):
     return days + 3 if month == 12 else days
 
 
-def limit_schedule_input_columns(frame, month, regular_limit=32):
-    """月次入力の列数を保ちつつ、12月は翌1月1〜3日分も残す。"""
-    limit = 35 if month == 12 else regular_limit
+def limit_schedule_input_columns(
+    frame, month, regular_limit=32, december_limit=35
+):
+    """月次入力の列数を保ちつつ、12月は翌1月1〜3日分も残す。
+
+    december_limit を 37 にすると、出力用に翌1月5日分まで残せる
+    （#277。配置計算には使わない）。
+    """
+    limit = december_limit if month == 12 else regular_limit
     return frame.iloc[:, :min(limit, frame.shape[1])]
 
 

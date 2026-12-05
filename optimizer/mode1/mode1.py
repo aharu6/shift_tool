@@ -176,6 +176,10 @@ class Mode1Optimizer:
         #○月→"Name"に変更
         hope_list.rename(columns={hope_list.columns[0]: "Name"}, inplace=True)
         #31日分までの列に絞る,該当付きが28日までなら28日までの列,30日までなら30日までの列に絞る
+        # 出力用には翌1月5日分まで残し、配置計算用は1月3日までに絞る（#277）
+        hope_list_for_output = limit_schedule_input_columns(
+            hope_list, month, december_limit=37
+        )
         hope_list = limit_schedule_input_columns(hope_list, month)
 
         #スペーサー行など"Name"列が空の行は正規化前に削除する
@@ -190,6 +194,15 @@ class Mode1Optimizer:
         #NaNは"なし"に置換する
         hope_list = hope_list.replace(pd.NA, "なし")
         validate_name_alignment(staff_list_df, hope_list)
+        hope_list_for_output = hope_list_for_output[
+            hope_list_for_output["Name"].notna()
+        ]
+        hope_list_for_output = normalize_name_index(
+            hope_list_for_output,
+            source_label=hope_list_pass,
+            name_column="Name",
+            allow_index_fallback=True,
+        ).replace(pd.NA, "なし")
         
         
         ##休み希望・制約条件を組み込んだshift_requests_専属、shift_requests_兼務　,shift＿requests_当直を作成
@@ -322,7 +335,7 @@ class Mode1Optimizer:
                 
                 df_result = pd.DataFrame(shift_result)
                 print("\n===== シフト結果 =====")
-                CalendarCreator().save_results(df_result, hope_list, optimizer, year, month)
+                CalendarCreator().save_results(df_result, hope_list_for_output, optimizer, year, month)
 
                 #日曜・祝日の出勤回数を制約と突き合わせて検証するレポートを出力
                 report_path = Path("result") / f"sunday_holiday_report_{year}_{month:02d}.txt"

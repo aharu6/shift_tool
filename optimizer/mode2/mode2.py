@@ -436,6 +436,11 @@ class Mode2Optimizer:
         attendance_offrequest_day = read_mode1_attendance_offrequest_day(
             attendance_path
         )
+        # 翌1月4日・5日分は月間表表示用に残し、配置計算用は
+        # 1月3日までに絞る（#277）
+        attendance_for_output = limit_schedule_input_columns(
+            mode1_attendance_list, month, december_limit=37
+        )
         #31日分までの列に絞る、該当月が28日までなら28日までの列、30日までなら30日までの列に絞る
         mode1_attendance_list = limit_schedule_input_columns(
             mode1_attendance_list, month
@@ -452,6 +457,15 @@ class Mode2Optimizer:
         #NaNは　”なし"に置換する
         mode1_attendance_list = mode1_attendance_list.fillna("")
         validate_name_alignment(staff_list_df, mode1_attendance_list)
+        attendance_for_output = attendance_for_output[
+            attendance_for_output["Name"].notna()
+        ]
+        attendance_for_output = normalize_name_index(
+            attendance_for_output,
+            source_label=attendance_path,
+            name_column="Name",
+            allow_index_fallback=False,
+        ).fillna("")
         
         
         """
@@ -610,6 +624,30 @@ class Mode2Optimizer:
             for name in optimizer.staff.index
             if Mode2Optimizer._is_outpatient_staff(optimizer.staff.loc[name])
         }
+        # 月間表には翌1月4日・5日も出す（#277）。配置計算は
+        # 1月3日までで、4日・5日はmode1出勤表の印をそのまま返す。
+        if month == 12:
+            for extra_day in (35, 36):
+                if extra_day not in attendance_for_output.columns:
+                    continue
+                for staff in optimizer.staff.index:
+                    if staff not in attendance_for_output.index:
+                        continue
+                    mark = str(
+                        attendance_for_output.loc[staff, extra_day]
+                    ).strip()
+                    shift_result.append({
+                        "Name": staff,
+                        "日付": extra_day,
+                        "専属業務": "休み",
+                        "月間表示": mark,
+                        "月間表示_赤": mark in {"出", "×"},
+                        "兼務業務": "",
+                        "半休": "",
+                        "マスター時間帯": "",
+                        "実習時間帯": "",
+                        "当直": "なし",
+                    })
         monthly_file = CalendarCreator.mk_monthly_shift_schedule(
             pd.DataFrame(shift_result),
             year,

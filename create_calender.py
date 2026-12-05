@@ -652,7 +652,8 @@ def _apply_mode1_monthly_appearance(
 def _calendar_dates_from_days(days: pd.Series, year: int, month: int) -> pd.Series:
     """対象月の通し日番号を実際の日付に変換する。"""
     numbers = pd.to_numeric(days, errors="raise")
-    max_day = 34 if month == 12 else calendar.monthrange(year, month)[1]
+    # 12月は出力用に翌1月5日（通し番号36）まで許す（#277）
+    max_day = 36 if month == 12 else calendar.monthrange(year, month)[1]
     if numbers.isna().any() or ((numbers % 1) != 0).any() or not numbers.between(1, max_day).all():
         raise ValueError(f"{year}年{month}月の日付が不正です")
     return pd.Timestamp(year=year, month=month, day=1) + pd.to_timedelta(
@@ -1178,11 +1179,65 @@ class CalendarCreator:
                     list(work_status_wide.index), optimizer.staff
                 )
             )
+            # 12月作成時は翌1月4日・5日の列も出す（#277）。
+            # 配置計算は1月3日までで、4日・5日は希望と、
+            # 当直明け（○）・明けの休み（指）だけを入れる。
+            extra_weekdays = {}
+            if month == 12:
+                extra_hope_columns = build_hope_day_column_map(
+                    hope_list.columns, year, month, 36
+                )
+                hope_by_name = {}
+                if 'Name' in hope_list.columns:
+                    for _, hope_row in hope_list.iterrows():
+                        hope_by_name[
+                            normalize_staff_name(hope_row['Name'])
+                            .removesuffix("(◎のみ)")
+                        ] = hope_row
+                weekday_names = ['月', '火', '水', '木', '金', '土', '日']
+                for extra_day in (35, 36):
+                    if extra_day in work_status_wide.columns:
+                        continue
+                    column = extra_hope_columns.get(extra_day)
+                    marks = []
+                    for name in work_status_wide.index:
+                        previous = str(
+                            work_status_wide.loc[name, extra_day - 1]
+                        ).strip()
+                        if '◎' in previous:
+                            marks.append('○')
+                            continue
+                        if previous == '○':
+                            marks.append('指')
+                            continue
+                        hope_row = hope_by_name.get(
+                            normalize_staff_name(name)
+                            .removesuffix("(◎のみ)")
+                        )
+                        hope = ''
+                        if hope_row is not None and column is not None:
+                            value = hope_row.get(column)
+                            if value is not None and not pd.isna(value):
+                                hope = str(value).strip()
+                        if hope in ('', 'なし', 'nan', 'None'):
+                            marks.append('')
+                        else:
+                            marks.append(hope)
+                            hope_red_cells.add((str(name), extra_day))
+                    work_status_wide[extra_day] = marks
+                    extra_date = _calendar_dates_from_days(
+                        pd.Series([extra_day]), year, month
+                    ).iloc[0]
+                    extra_weekdays[extra_day] = weekday_names[
+                        extra_date.weekday()
+                    ]
             # 曜日情報を抽出
             weekday = (
                 df_long.drop_duplicates('日付')
                 .set_index('日付')['曜日']
             )
+            for extra_day, extra_weekday in extra_weekdays.items():
+                weekday.loc[extra_day] = extra_weekday
             work_status_calendar = _add_calendar_header_rows(
                 work_status_wide,
                 weekday,
