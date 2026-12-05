@@ -1026,7 +1026,7 @@ class CalendarCreator:
 
 
     @staticmethod
-    def mk_monthly_shift_schedule(df_result: pd.DataFrame, year: int, month: int, weekly_dir: Path, holidays=()):
+    def mk_monthly_shift_schedule(df_result: pd.DataFrame, year: int, month: int, weekly_dir: Path, holidays=(), outpatient_names=()):
         """mode2の結果から月間シフト表を書き出す（#180）。
 
         行=スタッフ（mode1の出勤表と同じ並び）、列=日付で、冒頭に
@@ -1041,8 +1041,14 @@ class CalendarCreator:
         産前産後・育児休業）を追加する。集計は当月の日付列だけを
         数え、翌月へのはみ出し列（12月の1月1日分など）は含めない。
         半日の指・有（AM指PM出など）は1件として数える。
+
+        outpatient_names に含まれる外来スタッフは、◎のみ表示で
+        あることが分かるよう、名前の後ろに「(◎のみ)」を付ける
+        （#261）。
         """
         wide = _pivot_staff_day_wide(df_result, '月間表示', '')
+        suffix = {name: f"{name}(◎のみ)" for name in outpatient_names}
+        wide = wide.rename(index=suffix)
         dates = _calendar_dates_from_days(
             pd.Series(list(wide.columns)), year, month
         )
@@ -1071,7 +1077,7 @@ class CalendarCreator:
         monthly_file = weekly_dir / f"Shift_month_{year}_{month:02d}.xlsx"
         frame.to_excel(monthly_file, index=False, header=False)
         red_cells = {
-            (str(row['Name']), int(row['日付']))
+            (suffix.get(str(row['Name']), str(row['Name'])), int(row['日付']))
             for _, row in df_result.iterrows()
             if row.get('月間表示_赤') and str(row.get('月間表示', '')).strip()
         }

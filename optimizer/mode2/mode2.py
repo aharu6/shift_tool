@@ -198,6 +198,15 @@ class Mode2Optimizer:
     }
 
     @staticmethod
+    def _is_outpatient_staff(staff_row):
+        """外来スタッフかどうかを Floor 系の列で判定する。"""
+        floors = {
+            staff_row.get("Floor"), staff_row.get("Floor2"),
+            staff_row.get("Floor3"),
+        }
+        return "外来" in floors or 9 in floors
+
+    @staticmethod
     def _monthly_display_mark(optimizer, staff, day, primary_name, attendance_value):
         """月間シフト表（#180）の1セルの表示記号と赤字要否を決める。
 
@@ -221,11 +230,7 @@ class Mode2Optimizer:
         hope_codes = hope if isinstance(hope, (list, tuple)) else [hope]
 
         staff_row = optimizer.staff.loc[staff]
-        floors = {
-            staff_row.get("Floor"), staff_row.get("Floor2"),
-            staff_row.get("Floor3"),
-        }
-        if "外来" in floors or 9 in floors:
+        if Mode2Optimizer._is_outpatient_staff(staff_row):
             return ("◎", 8 in hope_codes) if normalized.endswith("◎") else ("", False)
         if normalized.endswith("◎"):
             return "◎", 8 in hope_codes
@@ -553,12 +558,19 @@ class Mode2Optimizer:
             staff_info = optimizer.staff
     )
         # 月間シフト表もあわせて出力する（#180）
+        # 外来スタッフは名前の後ろに「(◎のみ)」を付ける（#261）
+        outpatient_names = {
+            name
+            for name in optimizer.staff.index
+            if Mode2Optimizer._is_outpatient_staff(optimizer.staff.loc[name])
+        }
         monthly_file = CalendarCreator.mk_monthly_shift_schedule(
             pd.DataFrame(shift_result),
             year,
             month,
             weekly_dir,
             holidays=holidays,
+            outpatient_names=outpatient_names,
         )
         print(f"月間シフト表を出力しました: {monthly_file}")
     
