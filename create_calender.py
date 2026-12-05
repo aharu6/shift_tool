@@ -294,6 +294,54 @@ def _calendar_dates_from_days(days: pd.Series, year: int, month: int) -> pd.Seri
     )
 
 
+# mode1書き出し時のFloorグループ順（#244）:
+# 部長 → 化療 → 課長 → DI → 1-2F → 3F → 4F → 5F → 調剤室 → 外来
+_FLOOR_GROUP_ORDER = [10, 6, 13, 2, 1, 3, 4, 5, 8, 9]
+
+
+def _sort_staff_names_for_display(names, staff):
+    """書き出し時の並び順にスタッフ名を並べ替える（#244）。
+
+    Floorグループ順（_FLOOR_GROUP_ORDER）に並べ、グループ内は
+    主任以上を先頭に、次いで同期変数の降順にする。同期変数が
+    空欄の人はグループの後ろに回し、同条件では元の並びを保つ。
+    グループ順に無いFloorの人は最後に元の並びで付け、staff に
+    無い名前も最後に元の並びで付ける（欠けを出さないため）。
+    """
+    from config.floor_mapping import FLOOR_MAPPING
+
+    def sort_key(item):
+        position, name = item
+        unknown = (len(_FLOOR_GROUP_ORDER) + 1, 0, 0, 0.0, position)
+        if staff is None or name not in staff.index:
+            return unknown
+        row = staff.loc[name]
+        floor = row.get('Floor')
+        if isinstance(floor, str):
+            floor = FLOOR_MAPPING.get(floor.strip())
+        try:
+            floor_id = int(floor)
+        except (TypeError, ValueError):
+            floor_id = None
+        group_rank = (
+            _FLOOR_GROUP_ORDER.index(floor_id)
+            if floor_id in _FLOOR_GROUP_ORDER
+            else len(_FLOOR_GROUP_ORDER)
+        )
+        senior_rank = 0 if row.get('主任以上') in (True, 1, 1.0) else 1
+        sync = row.get('同期変数')
+        sync_rank, sync_value = 1, 0.0
+        if not isinstance(sync, bool):
+            try:
+                if sync is not None and not pd.isna(sync):
+                    sync_rank, sync_value = 0, -float(sync)
+            except (TypeError, ValueError):
+                pass
+        return (group_rank, senior_rank, sync_rank, sync_value, position)
+
+    return [name for _, name in sorted(enumerate(names), key=sort_key)]
+
+
 def _pivot_staff_day_wide(
     df: pd.DataFrame,
     value_column: Union[str, List[str]],
@@ -683,6 +731,12 @@ class CalendarCreator:
                 df_long,
                 value_column='統合結果',
                 fill_value='未判定',
+            )
+            # 書き出し時の並び順（Floor順・主任先頭・同期変数降順、#244）
+            work_status_wide = work_status_wide.reindex(
+                _sort_staff_names_for_display(
+                    list(work_status_wide.index), optimizer.staff
+                )
             )
             # 曜日情報を抽出
             weekday = (
