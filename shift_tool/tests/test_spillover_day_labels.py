@@ -99,17 +99,17 @@ def test_monthly_counts_sit_right_after_last_day_of_month(tmp_path):
     sheet = openpyxl.load_workbook(result_file).active
     header = [c.value for c in sheet[1]]
     assert header == (
-        ["Name"] + list(range(1, 32))
+        [None, "12月"] + list(range(1, 32))
         + ["指定休", "有給休暇", "研修・学会", "産前産後・育児休業"]
         + [1, 2, 3]
     )
     # 集計は12月分のみ: 通し5日（12/5）の指が1件、1月分は数えない
-    assert sheet.cell(row=3, column=33).value == 1
-    # 通し32日（1/1）の◎は集計列の後ろ（37列目）で赤字になる
-    assert sheet.cell(row=3, column=37).value == "◎"
-    assert sheet.cell(row=3, column=37).font.color.rgb == RED
-    # 通し33日（1/2）は38列目で、休業日優先のピンク
-    cell = sheet.cell(row=3, column=38)
+    assert sheet.cell(row=3, column=34).value == 1
+    # 通し32日（1/1）の◎は集計列の後ろ（38列目）で赤字になる
+    assert sheet.cell(row=3, column=38).value == "◎"
+    assert sheet.cell(row=3, column=38).font.color.rgb == RED
+    # 通し33日（1/2）は39列目で、休業日優先のピンク
+    cell = sheet.cell(row=3, column=39)
     assert cell.fill.fgColor.rgb == HOLIDAY
 
 

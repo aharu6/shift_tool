@@ -71,6 +71,21 @@ def read_mode1_attendance_list(path):
     return renumber_attendance_day_columns(frame)
 
 
+def read_mode1_attendance_offrequest_day(path):
+    """mode1出勤表B2の「指定休：10日」から指定休日数を読み取る。
+
+    旧形式や読み取れない場合は None を返す。mode2月間表のB2へ
+    同じ指定休数を表示するために使う。
+    """
+    import re
+
+    raw = pd.read_excel(path, header=None)
+    if raw.shape[0] < 2 or raw.shape[1] < 2:
+        return None
+    match = re.match(r'指定休：([0-9]+(?:\.[0-9]+)?)日', str(raw.iloc[1, 1]).strip())
+    return float(match.group(1)) if match else None
+
+
 def build_staffing_shortage_rows(optimizer, solver):
     """
     解けたソルバーから配置不足レポート用の行を作成する（#156）。
@@ -420,6 +435,9 @@ class Mode2Optimizer:
         attendance_path = mode1_attendance_list
         # 新形式（#243）と旧形式のどちらも読み、日付列は位置で通し番号化する
         mode1_attendance_list = read_mode1_attendance_list(attendance_path)
+        attendance_offrequest_day = read_mode1_attendance_offrequest_day(
+            attendance_path
+        )
         #31日分までの列に絞る、該当月が28日までなら28日までの列、30日までなら30日までの列に絞る
         mode1_attendance_list = limit_schedule_input_columns(
             mode1_attendance_list, month
@@ -584,7 +602,8 @@ class Mode2Optimizer:
             year,
             month,
             weekly_dir,
-            staff_info = optimizer.staff
+            staff_info = optimizer.staff,
+            holidays=holidays,
     )
         # 月間シフト表もあわせて出力する（#180）
         # 外来スタッフは名前の後ろに「(◎のみ)」を付ける（#261）
@@ -600,6 +619,7 @@ class Mode2Optimizer:
             weekly_dir,
             holidays=holidays,
             outpatient_names=outpatient_names,
+            offrequest_day=attendance_offrequest_day,
         )
         print(f"月間シフト表を出力しました: {monthly_file}")
     

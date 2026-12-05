@@ -34,12 +34,15 @@ def test_weekly_schedule_cells_have_wrap_text(tmp_path):
         if isinstance(cell.value, str)
     ]
     assert any("Staff A\nStaff B" in value for value in cell_values)
-    # 全セルに折り返しと上揃えが付いている
+    # 全セルに折り返しと中央揃えが付いている（実物レイアウト）
     for row in worksheet.iter_rows():
         for cell in row:
+            if cell.coordinate in worksheet.merged_cells:
+                continue
             assert cell.alignment is not None
             assert cell.alignment.wrap_text is True
-            assert cell.alignment.vertical == "top"
-    # 列幅（#220）: A列は22、日付列は14
-    assert worksheet.column_dimensions["A"].width == 22
-    assert worksheet.column_dimensions["B"].width == 14
+            assert cell.alignment.vertical == "center"
+            assert cell.alignment.horizontal == "center"
+    # 列幅: A列は20、日付列は15
+    assert worksheet.column_dimensions["A"].width == 20
+    assert worksheet.column_dimensions["B"].width == 15

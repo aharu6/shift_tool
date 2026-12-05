@@ -481,7 +481,7 @@ def test_weekly_schedule_uses_display_name_from_staff_index(tmp_path, monkeypatc
 
     CalendarCreator.mk_weekly_shift_schedule(shift, 2026, 9, tmp_path, staff_info)
 
-    assert captured_sheets[0].loc["調剤室", "09/01 (火曜日)"] == "表示A"
+    assert captured_sheets[0].loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "9月1日（火）"] == "表示A"
 
 
 def test_weekly_schedule_shows_palliative_care_am_and_pm_names(tmp_path, monkeypatch):
@@ -508,10 +508,10 @@ def test_weekly_schedule_shows_palliative_care_am_and_pm_names(tmp_path, monkeyp
     CalendarCreator.mk_weekly_shift_schedule(shift, 2026, 9, tmp_path, staff_info)
 
     weekly_sheet = captured_sheets[0]
-    assert weekly_sheet.loc["調剤室", "09/01 (火曜日)"] == "AM表示A"
+    assert weekly_sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "9月1日（火）"] == "AM表示A"
     # #212: 「その他」行は廃止され、緩和回診は独立した行に表示される
     assert "その他" not in weekly_sheet.index
-    assert weekly_sheet.loc["緩和回診", "09/01 (火曜日)"] == "PM表示A"
+    assert weekly_sheet.loc["緩和回診", "9月1日（火）"] == "PM表示A"
 
 
 def test_weekly_schedule_marks_oncall_display_name(tmp_path, monkeypatch):
@@ -537,5 +537,5 @@ def test_weekly_schedule_marks_oncall_display_name(tmp_path, monkeypatch):
 
     CalendarCreator.mk_weekly_shift_schedule(shift, 2026, 9, tmp_path, staff_info)
 
-    assert captured_sheets[0].loc["調剤室", "09/01 (火曜日)"] == "表示A ◎"
-    assert captured_sheets[0].loc["監査_AM", "09/02 (水曜日)"] == "表示B ◎"
+    assert captured_sheets[0].loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "9月1日（火）"] == "表示A ◎"
+    assert captured_sheets[0].loc["監査AM", "9月2日（水）"] == "表示B ◎"

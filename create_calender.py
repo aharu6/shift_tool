@@ -135,30 +135,141 @@ def _rich_text_with_red(value, red_parts):
     return CellRichText(*blocks)
 
 
-def _apply_weekly_wrap_text(excel_path):
-    """週間予定表の全セルに折り返し設定を付ける（#218）。
+def _apply_weekly_appearance(excel_path, holidays=()):
+    """週間予定表の見た目を実物の週間表に合わせる。
 
-    週間予定表のセル内では複数名を改行（\\n）で連結しているが、
-    Excelは「折り返して全体を表示する」設定がないセルでは改行を
-    表示に反映せず、名前が1行につながって見えてしまう
-    （WindowsのExcelで報告）。書き出し後にopenpyxlで全セルへ
-    wrap_text と上揃え（vertical="top"）を設定する。
-
-    ファイルが存在しない場合（テストで to_excel が差し替えられて
-    いる場合など）は何もしない。
+    セル内の複数名は改行で連結されているため折り返しを付ける
+    （#218）。フォントはＭＳ Ｐゴシック11pt（化療行は8pt）、
+    名前は中央揃え、日曜・祝日の見出しだけをグレーにする。
+    病棟行は1人1行に展開済みで、見出しセルを縦に結合し、
+    行間を点線、セクションの区切りを二重線にする。
+    ファイルが存在しない場合は何もしない。
     """
     if not Path(excel_path).exists():
         return
-    from openpyxl import load_workbook
-    from openpyxl.styles import Alignment
+    import datetime
+    import re
 
-    workbook = load_workbook(excel_path)
-    worksheet = workbook.active
-    alignment = Alignment(wrap_text=True, vertical="top")
-    for row in worksheet.iter_rows():
-        for cell in row:
-            cell.alignment = alignment
+    from openpyxl import load_workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    holiday_month_days = set()
+    for holiday in holidays or []:
+        value = holiday[0] if isinstance(holiday, tuple) and holiday else holiday
+        if isinstance(value, (datetime.date, datetime.datetime)):
+            holiday_month_days.add((value.month, value.day))
+
+    workbook = load_workbook(excel_path, rich_text=True)
+    sheet = workbook.active
+    max_row = sheet.max_row
+    max_column = sheet.max_column
+    # A1の「専属業務」は実物では空欄
+    sheet.cell(row=1, column=1).value = None
+
+    sheet.column_dimensions['A'].width = 20
+    for column in range(2, max_column + 1):
+        sheet.column_dimensions[get_column_letter(column)].width = 15
+
+    # 病棟行の見出し（空欄が続く行）を縦に結合する
+    row = 2
+    while row <= max_row:
+        if sheet.cell(row=row, column=1).value:
+            end = row
+            while (
+                end + 1 <= max_row
+                and not sheet.cell(row=end + 1, column=1).value
+            ):
+                end += 1
+            if end > row:
+                sheet.merge_cells(
+                    start_row=row, start_column=1, end_row=end, end_column=1
+                )
+            row = end + 1
+        else:
+            row += 1
+
+    grey_fill = PatternFill(fill_type='solid', fgColor='FFBFBFBF')
+    grey_columns = set()
+    for column in range(2, max_column + 1):
+        header = str(sheet.cell(row=1, column=column).value or '')
+        match = re.match(r'(\d{1,2})月(\d{1,2})日', header)
+        month_day = (
+            (int(match.group(1)), int(match.group(2))) if match else None
+        )
+        if '（日）' in header or month_day in holiday_month_days:
+            grey_columns.add(column)
+
+    thin = Side(style='thin')
+    medium = Side(style='medium')
+    double = Side(style='double')
+    dashed = Side(style='dashed')
+    for row in range(1, max_row + 1):
+        label = str(sheet.cell(row=row, column=1).value or '')
+        max_lines = 1
+        for column in range(2, max_column + 1):
+            value = sheet.cell(row=row, column=column).value
+            if value is not None:
+                max_lines = max(max_lines, str(value).count('\n') + 1)
+        if row == 1:
+            sheet.row_dimensions[row].height = 18
+        elif label.startswith(('化療AM', '化療PM', '監査')):
+            sheet.row_dimensions[row].height = 15
+        elif not label:
+            # 病棟の1人1行
+            sheet.row_dimensions[row].height = 15
+        else:
+            sheet.row_dimensions[row].height = max(18, max_lines * 15)
+        # 次の行が見出し空欄なら病棟の途中行で、下罫線は点線
+        next_label = (
+            str(sheet.cell(row=row + 1, column=1).value or '')
+            if row < max_row else None
+        )
+        in_ward = row > 1 and (not label or next_label == '')
+        for column in range(1, max_column + 1):
+            cell = sheet.cell(row=row, column=column)
+            if column == 1:
+                font_size = 10
+            elif label.startswith(('化療AM', '化療PM')):
+                font_size = 8
+            else:
+                font_size = 11
+            cell.font = Font(name='ＭＳ Ｐゴシック', size=font_size)
+            cell.alignment = Alignment(
+                horizontal='center', vertical='center', wrap_text=True
+            )
+            if row == 1:
+                bottom = thin
+            elif row == max_row:
+                bottom = medium
+            elif in_ward and next_label == '':
+                bottom = dashed
+            else:
+                bottom = double
+            cell.border = Border(
+                left=medium if column == 1 else thin,
+                right=medium if column in (1, max_column) else thin,
+                top=medium if row == 1 else thin,
+                bottom=bottom,
+            )
+            if row == 1 and column in grey_columns:
+                cell.fill = grey_fill
+
+    sheet.page_setup.orientation = 'landscape'
+    sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 1
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_margins.left = 0.25
+    sheet.page_margins.right = 0.25
+    sheet.page_margins.top = 0.4
+    sheet.page_margins.bottom = 0.4
     workbook.save(excel_path)
+
+
+def _apply_weekly_wrap_text(excel_path):
+    """週間予定表の見た目調整（旧名、互換用）。"""
+    _apply_weekly_appearance(excel_path)
 
 
 def _day_to_column(sheet, columns=None):
@@ -173,11 +284,16 @@ def _day_to_column(sheet, columns=None):
     みなす（従来形式のファイル用）。
     """
     if columns is not None:
-        return {
-            int(label): position + 1
-            for position, label in enumerate(columns)
-            if is_integer(label)
-        }
+        # 表示ラベルは翌月分が当月と重複するので、整数ラベルの
+        # 並び順から通し番号を振る（ラベル値をキーにすると
+        # 当月1〜3日の列が翌月分に上書きされてしまう）
+        result = {}
+        day = 1
+        for position, label in enumerate(columns):
+            if is_integer(label):
+                result[day] = position + 1
+                day += 1
+        return result
     return {
         cell.value: cell.column
         for cell in sheet[1]
@@ -289,6 +405,14 @@ def _apply_hope_red_font(
     workbook.save(excel_path)
 
 
+def _offrequest_label(offrequest_day):
+    """指定休日数を「指定休：10日」の表示文字列にする。"""
+    if offrequest_day is None:
+        return None
+    text = f'{float(offrequest_day):f}'.rstrip('0').rstrip('.')
+    return f'指定休：{text}日'
+
+
 def _mode1_mark_font_size(value):
     """mode1月間表の日付セルの印に付けるフォントサイズを返す（#235）。
 
@@ -325,8 +449,8 @@ def _mode1_mark_font_size(value):
     return 4
 
 
-def _apply_mode1_monthly_appearance(excel_path, year, month, columns):
-    """mode1月間表の見た目を職場の決定済み勤務表に合わせる（#243）。
+def _apply_monthly_appearance(excel_path, year, month, columns, count_columns=()):
+    """月間表の見た目を職場の決定済み勤務表に合わせる（#243）。
 
     前提の表形式は、先頭が空白列、次がスタッフ名列、その後ろに
     日付列が並び、スタッフ行の下に空行を挟んで日付・曜日行を
@@ -362,9 +486,17 @@ def _apply_mode1_monthly_appearance(excel_path, year, month, columns):
     ]
     spillover_start = min(spillover_columns) if spillover_columns else None
 
+    count_positions = [
+        position + 1
+        for position, label in enumerate(columns)
+        if label in count_columns
+    ]
     sheet.column_dimensions['A'].width = 2.87
     sheet.column_dimensions['B'].width = 12.87
     for column in day_to_column.values():
+        sheet.column_dimensions[get_column_letter(column)].width = 3.58
+    for column in count_positions:
+        # 集計列も日付列と同じ幅にする
         sheet.column_dimensions[get_column_letter(column)].width = 3.58
     for row in range(1, max_row + 1):
         sheet.row_dimensions[row].height = 8 if row == separator_row else 21
@@ -394,6 +526,11 @@ def _apply_mode1_monthly_appearance(excel_path, year, month, columns):
                 left = medium
             if column == spillover_start - 1:
                 right = medium
+        if count_positions and row != separator_row:
+            if column == count_positions[0]:
+                left = medium
+            if column == count_positions[-1]:
+                right = medium
         if row == 1 and column >= 2:
             top = medium
         if row == 2 and column >= 2:
@@ -415,6 +552,9 @@ def _apply_mode1_monthly_appearance(excel_path, year, month, columns):
             color = copy(cell.font.color) if cell.font else None
             if 3 <= cell.row <= staff_last_row and cell.column in day_columns:
                 font_size = _mode1_mark_font_size(cell.value)
+            elif cell.row == 1 and cell.column in count_positions:
+                # 集計列は日付列と同じ幅なので見出しは小さくする
+                font_size = 7
             else:
                 font_size = 11
             cell.font = Font(
@@ -431,6 +571,10 @@ def _apply_mode1_monthly_appearance(excel_path, year, month, columns):
                         font.sz = font_size
             if cell.column <= 2:
                 cell.alignment = Alignment(vertical='center')
+            elif cell.row == 1 and cell.column in count_positions:
+                cell.alignment = Alignment(
+                    horizontal='center', vertical='center', wrap_text=True
+                )
             else:
                 cell.alignment = Alignment(horizontal='center', vertical='bottom')
             cell.border = border_for(cell.row, cell.column)
@@ -446,6 +590,11 @@ def _apply_mode1_monthly_appearance(excel_path, year, month, columns):
     sheet.page_margins.top = 0.75
     sheet.page_margins.bottom = 0.75
     workbook.save(excel_path)
+
+
+def _apply_mode1_monthly_appearance(excel_path, year, month, columns):
+    """mode1月間表の見た目調整（集計列なし）。"""
+    _apply_monthly_appearance(excel_path, year, month, columns)
 
 
 def _calendar_dates_from_days(days: pd.Series, year: int, month: int) -> pd.Series:
@@ -949,14 +1098,9 @@ class CalendarCreator:
             )
             # Excelは職場の決定済み勤務表の形式で書き出す（#243）。
             # 先頭は空白列、B1に作成月、B2に指定休数、末尾に見出しを繰り返す。
-            offrequest_day = getattr(optimizer, 'offrequest_day', None)
-            if offrequest_day is None:
-                offrequest_label = None
-            else:
-                offrequest_text = (
-                    f'{float(offrequest_day):f}'.rstrip('0').rstrip('.')
-                )
-                offrequest_label = f'指定休：{offrequest_text}日'
+            offrequest_label = _offrequest_label(
+                getattr(optimizer, 'offrequest_day', None)
+            )
             work_status_display = _add_calendar_header_rows(
                 work_status_wide,
                 weekday,
@@ -1182,10 +1326,118 @@ class CalendarCreator:
         return df_result
 
 
-    def mk_weekly_shift_schedule(df_result: pd.DataFrame, year: int, month: int, weekly_dir: Path,staff_info=None):
+    @staticmethod
+    def _format_weekly_layout(week_df):
+        """週間表の行構成を実物のレイアウトに合わせる。
+
+        実物では、化療はAM・PMの2行に分かれて名前が「・」連結で
+        小さく表示され、病棟（1-2階・3階・4階・5階）は1人1行で
+        点線で区切られる。セクション見出しには人数などの注記が
+        付く。ここでは書き出し直前の表をその形に整える。
+        病棟の2行目以降は見出しを空欄にし、書式付けの段階で
+        見出しセルを縦に結合する。
+        """
+        def lines(cell):
+            if pd.isna(cell):
+                return []
+            return [line for line in str(cell).split("\n") if line.strip()]
+
+        # AST専属と感染管理,AST兼務は実物では「感染管理 AST」1行
+        if "AST" in week_df.index or "感染管理,AST" in week_df.index:
+            combined = {}
+            for column in week_df.columns:
+                names = []
+                for label in ("AST", "感染管理,AST"):
+                    if label in week_df.index:
+                        for name in lines(week_df.loc[label, column]):
+                            if name not in names:
+                                names.append(name)
+                combined[column] = "\n".join(names) if names else None
+            position = min(
+                week_df.index.get_loc(label)
+                for label in ("AST", "感染管理,AST")
+                if label in week_df.index
+            )
+            week_df = week_df.drop(
+                index=[label for label in ("AST", "感染管理,AST")
+                       if label in week_df.index]
+            )
+            week_df.loc["感染管理 AST"] = pd.Series(combined)
+            order = list(week_df.index)
+            order.remove("感染管理 AST")
+            order.insert(position, "感染管理 AST")
+            week_df = week_df.reindex(order)
+
+        labels = {
+            "調剤室": "調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）",
+            "監査_AM": "監査AM",
+            "監査_PM": "監査PM",
+            "1-2階": "1-2階\n救急、OR、ICU、1E",
+            "3階": "3階\n火5名、それ以外4名",
+            "4階": "4階\n月5名、火～土4名",
+            "5階": "5階\n月・水5名、火・木～土4名",
+            "RI": "RI（納品、発注）",
+            "DI": "DI等",
+        }
+        ward_slots = {"1-2階": 3, "3階": 5, "4階": 5, "5階": 5}
+
+        rows = []
+        index = []
+        for label in week_df.index:
+            if label == "化療":
+                # AM行はPMのみの人を除き、PM行はAMのみの人を除く。
+                # 名前は実物どおり「・」連結にする。
+                for period in ("AM", "PM"):
+                    values = []
+                    for column in week_df.columns:
+                        names = []
+                        for name in lines(week_df.loc[label, column]):
+                            if period == "AM" and (
+                                name.startswith("PM") or "（AM休）" in name
+                            ):
+                                continue
+                            if period == "PM" and (
+                                name.startswith("AM") or "（PM休）" in name
+                            ):
+                                continue
+                            cleaned = name
+                            for prefix in ("AM", "PM"):
+                                if cleaned.startswith(prefix):
+                                    cleaned = cleaned[len(prefix):]
+                                    break
+                            cleaned = cleaned.replace("（AM休）", "").replace(
+                                "（PM休）", ""
+                            )
+                            if cleaned not in names:
+                                names.append(cleaned)
+                        values.append("・".join(names) if names else None)
+                    rows.append(values)
+                    index.append(f"化療{period}")
+            elif label in ward_slots:
+                split = {
+                    column: lines(week_df.loc[label, column])
+                    for column in week_df.columns
+                }
+                slot_count = max(
+                    [ward_slots[label]] + [len(v) for v in split.values()]
+                )
+                for slot in range(slot_count):
+                    rows.append([
+                        split[column][slot] if slot < len(split[column]) else None
+                        for column in week_df.columns
+                    ])
+                    index.append(labels[label] if slot == 0 else "")
+            else:
+                rows.append([
+                    week_df.loc[label, column] for column in week_df.columns
+                ])
+                index.append(labels.get(label, label))
+        return pd.DataFrame(rows, index=index, columns=week_df.columns)
+
+    def mk_weekly_shift_schedule(df_result: pd.DataFrame, year: int, month: int, weekly_dir: Path,staff_info=None,holidays=()):
         """週ごとのシフト結果をまとめたxlsxファイルを作成する。
 
-        ``df_result`` の日付を表示用の ``MM/DD (曜日)`` 形式に整え、
+        ``df_result`` の日付を表示用の ``M月D日（曜）`` 形式に整え、
         後続処理で週単位に集計・保存できる形に変換する。元のDataFrameを
         直接更新するため、この関数の呼び出し後は日付列が文字列になる点に注意する。
         """
@@ -1199,12 +1451,18 @@ class CalendarCreator:
         df_result['日付'] = df_result['日付_datetime']
         # 日付から日本語の曜日名を作成し、Excelで見やすい表示用文字列を組み立てる。
         df_result['曜日'] = df_result['日付'].dt.weekday.map(
-            {0: '月曜日', 1: '火曜日', 2: '水曜日', 3: '木曜日',
-             4: '金曜日', 5: '土曜日', 6: '日曜日'}
+            {0: '月', 1: '火', 2: '水', 3: '木', 4: '金', 5: '土', 6: '日'}
+        )
+        # 実物の週間表と同じ「12月7日（月）」形式にする
+        df_result['日付_曜日'] = (
+            df_result['日付'].dt.month.astype(str)
+            + '月'
+            + df_result['日付'].dt.day.astype(str)
+            + '日（'
+            + df_result['曜日']
+            + '）'
         )
         df_result['日付'] = df_result['日付'].dt.strftime('%m/%d')
-        df_result['日付_曜日'] = df_result['日付']
-        df_result['日付_曜日'] = df_result['日付_曜日'] + ' (' + df_result['曜日'] + ')'
         
         # 名前を週間表示用の名前に変換する
         if staff_info is not None and '表示名' in staff_info.columns:
@@ -1296,16 +1554,17 @@ class CalendarCreator:
                 lambda cell: pd.isna(cell) or not str(cell).strip()
             ).all():
                 week_df = week_df.drop(index='課長業務')
+            week_df = CalendarCreator._format_weekly_layout(week_df)
             week_file = weekly_dir / f"Shift_week_{year}_{month:02d}_week{week_num}.xlsx"
             week_df.to_excel(week_file, index=True)
-            # セル内の改行がExcelで表示されるよう折り返しを設定する（#218）
-            _apply_weekly_wrap_text(week_file)
+            # 折り返し（#218）に加え、フォント・列幅・罫線などを整える
+            _apply_weekly_appearance(week_file, holidays=holidays)
             files.append(week_file)
         return files
 
 
     @staticmethod
-    def mk_monthly_shift_schedule(df_result: pd.DataFrame, year: int, month: int, weekly_dir: Path, holidays=(), outpatient_names=()):
+    def mk_monthly_shift_schedule(df_result: pd.DataFrame, year: int, month: int, weekly_dir: Path, holidays=(), outpatient_names=(), offrequest_day=None):
         """mode2の結果から月間シフト表を書き出す（#180）。
 
         行=スタッフ（mode1の出勤表と同じ並び）、列=日付で、冒頭に
@@ -1324,7 +1583,9 @@ class CalendarCreator:
 
         outpatient_names に含まれる外来スタッフは、◎のみ表示で
         あることが分かるよう、名前の後ろに「(◎のみ)」を付ける
-        （#261）。
+        （#261）。見た目はmode1月間表に合わせ、先頭に空白列、
+        B1に作成月（太字）、B2に指定休数（offrequest_day が
+        渡された場合）を置き、下部に見出しを繰り返す。
         """
         wide = _pivot_staff_day_wide(df_result, '月間表示', '')
         suffix = {name: f"{name}(◎のみ)" for name in outpatient_names}
@@ -1337,7 +1598,16 @@ class CalendarCreator:
             [weekday_names[d.weekday()] for d in dates],
             index=wide.columns,
         )
-        frame = _add_calendar_header_rows(wide, weekdays, year, month)
+        frame = _add_calendar_header_rows(
+            wide,
+            weekdays,
+            year,
+            month,
+            leading_blank_column=True,
+            month_label=f'{month}月',
+            offrequest_label=_offrequest_label(offrequest_day),
+            footer=True,
+        )
         # 集計列を追加する（集計は当月分のみ、はみ出し列は除く）
         last_day = calendar.monthrange(year, month)[1]
         current = wide[[day for day in wide.columns if day <= last_day]]
@@ -1349,16 +1619,16 @@ class CalendarCreator:
             '研修・学会': current.isin(['研', '学']).sum(axis=1),
             '産前産後・育児休業': current.isin(['産', '育']).sum(axis=1),
         })
-        staff_names = frame.iloc[2:, 0].tolist()
+        staff_names = frame.iloc[2:-3, 1].tolist()
         for label in counts.columns:
             frame[label] = [label, ''] + [
                 int(counts.loc[name, label]) for name in staff_names
-            ]
+            ] + ['', '', '']
         # 集計列は作成月の最終日の直後に置き、翌月へのはみ出し列は
         # その後ろに回す（#263）
         day_columns = [c for c in frame.columns if is_integer(c)]
         frame = frame[
-            ['Name']
+            ['', 'Name']
             + [d for d in day_columns if d <= last_day]
             + list(counts.columns)
             + [d for d in day_columns if d > last_day]
@@ -1371,10 +1641,20 @@ class CalendarCreator:
             if row.get('月間表示_赤') and str(row.get('月間表示', '')).strip()
         }
         _apply_hope_red_font(
-            monthly_file, red_cells, columns=list(frame.columns)
+            monthly_file,
+            red_cells,
+            columns=list(frame.columns),
+            name_column=2,
         )
         _apply_weekend_fills(
             monthly_file, year, month, holidays, columns=list(frame.columns)
+        )
+        _apply_monthly_appearance(
+            monthly_file,
+            year,
+            month,
+            columns=list(frame.columns),
+            count_columns=tuple(counts.columns),
         )
         return monthly_file
 
