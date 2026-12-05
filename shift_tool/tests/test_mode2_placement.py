@@ -1622,3 +1622,39 @@ def test_mk_monthly_shift_schedule_marks_outpatient_names(tmp_path):
 
     sheet = openpyxl.load_workbook(result_file).active
     assert sheet.cell(row=3, column=3).font.color.rgb == "FFFF0000"
+
+
+def test_medical_safety_preferred_over_director_all_days():
+    """部長と医療安全・感染管理の両方に入れる人は曜日によらず後者へ（#278）。"""
+    constraint = WeeklyPlacementOptimizer.__new__(WeeklyPlacementOptimizer)
+    constraint.model = cp_model.CpModel()
+    constraint.staff = pd.DataFrame(
+        {"ポリファーマシーチーム": [False]}, index=["A"]
+    )
+    # 2026-06-01 は月曜日、7日は日曜日
+    constraint.days, constraint.year, constraint.month = 7, 2026, 6
+    constraint.holiday_dates = set()
+    constraint.primary_sections = (0, 14, 17, 26)
+    constraint.get_eligible_sections = {"A": [14, 26]}
+    constraint.mode1_attendance_list = pd.DataFrame(
+        "", index=["A"], columns=range(1, 8)
+    )
+    constraint.hope_list = pd.DataFrame(7, index=["A"], columns=range(1, 8))
+    constraint.hope_day_column_map = {day: day for day in range(1, 8)}
+    constraint.debug_enabled = False
+    constraint.optimizer = SimpleNamespace(
+        porifa_tuesday=2,
+        _normalize_attendance_mark=lambda value: value,
+        get_attendance_status=lambda staff, day: True,
+    )
+    constraint.shifts = {
+        ("A", day, section): constraint.model.NewBoolVar(f"A_{day}_{section}")
+        for day in range(1, 8)
+        for section in (14, 26)
+    }
+    constraint.apply_exclusive_assignment()
+    solver = cp_model.CpSolver()
+    assert solver.Solve(constraint.model) == cp_model.OPTIMAL
+    for day in range(1, 8):
+        assert solver.Value(constraint.shifts["A", day, 14]) == 1
+        assert solver.Value(constraint.shifts["A", day, 26]) == 0
