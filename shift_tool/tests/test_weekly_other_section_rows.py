@@ -27,9 +27,9 @@ def test_weekly_other_sections_become_separate_rows(tmp_path):
     # 「その他」行は存在しない
     assert "その他" not in sheet.index
     # セクションごとの行に名前だけが入る（セクション名の接頭辞は付かない）
-    assert "PMA" in sheet.loc["緩和回診", "06/01 (月曜日)"]
-    assert sheet.loc["NST回診", "06/01 (月曜日)"] == "B"
-    assert sheet.loc["学会", "06/01 (月曜日)"] == "C"
+    assert "PMA" in sheet.loc["緩和回診", "6月1日（月）"]
+    assert sheet.loc["NST回診", "6月1日（月）"] == "B"
+    assert sheet.loc["学会", "6月1日（月）"] == "C"
     # 行順: 固定行の後に、other_sections の定義順でセクション行が並ぶ
     index = list(sheet.index)
     assert index.index("外来（当直記載のみ）") < index.index("緩和回診")
@@ -51,7 +51,7 @@ def test_weekly_no_other_row_when_no_other_sections(tmp_path):
 
     sheet = pd.read_excel(files[0], index_col=0)
     assert "その他" not in sheet.index
-    assert sheet.loc["調剤室", "06/01 (月曜日)"] == "A"
+    assert sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "6月1日（月）"] == "A"
 
 
 def test_weekly_kachogyomu_row_hidden_when_empty(tmp_path):
@@ -83,6 +83,6 @@ def test_weekly_kachogyomu_row_shown_when_present(tmp_path):
     files = CalendarCreator.mk_weekly_shift_schedule(data, 2026, 6, tmp_path)
 
     sheet = pd.read_excel(files[0], index_col=0)
-    assert sheet.loc["課長業務", "06/01 (月曜日)"] == "B"
+    assert sheet.loc["課長業務", "6月1日（月）"] == "B"
     index = list(sheet.index)
-    assert index.index("DI") < index.index("課長業務") < index.index("課長")
+    assert index.index("DI等") < index.index("課長業務") < index.index("課長")
