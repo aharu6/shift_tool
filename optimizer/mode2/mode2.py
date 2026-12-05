@@ -56,12 +56,10 @@ def read_mode1_attendance_list(path):
             body = raw.iloc[2:, 1:].copy()
             names = body.iloc[:, 0]
             valid = names.notna() & names.astype(str).str.strip().ne("")
-            cutoff = len(body)
-            for position, is_valid in enumerate(valid):
-                if not is_valid:
-                    cutoff = position
-                    break
-            body = body.iloc[:cutoff].copy()
+            # 名前が空の行は、5Fの上の日付・曜日行の繰り返しや
+            # 下部の見出し繰り返し・区切りの空行なので除く。
+            # 最初の空行で打ち切ると5F以降のスタッフが読めない。
+            body = body[valid].copy()
             body.columns = ["Name", *range(1, body.shape[1])]
             return body.reset_index(drop=True)
 

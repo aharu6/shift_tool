@@ -461,7 +461,8 @@ def _apply_monthly_appearance(excel_path, year, month, columns, count_columns=()
     日付セルの印は文字の表示幅に応じてフォントを小さくする
     （#235、_mode1_mark_font_size）。staff_floors（スタッフ行の
     並び順どおりのFloor ID）を渡すと、Floor所属が変わる境目の
-    下罫線を太線にする。赤字（#176）と土日色付け（#78）は
+    下罫線を太線にし、5F担当者の上に日付・曜日の行を繰り返す。
+    赤字（#176）と土日色付け（#78）は
     先に付けておき、この関数では色を保ったまま書式だけ整える。
     """
     if not Path(excel_path).exists():
@@ -475,19 +476,46 @@ def _apply_monthly_appearance(excel_path, year, month, columns, count_columns=()
 
     workbook = load_workbook(excel_path, rich_text=True)
     sheet = workbook.active
-    max_row = sheet.max_row
     max_column = sheet.max_column
+    day_to_column = _day_to_column(sheet, columns)
+
+    # 5F担当者の上に日付・曜日の行を繰り返す（表の途中でも
+    # 日付が分かるようにするため）。既に入っている場合は入れない。
+    header_repeat_row = None
+    if 5 in staff_floors:
+        first_5f_row = 3 + list(staff_floors).index(5)
+        already = (
+            sheet.cell(row=first_5f_row, column=2).value is None
+            and sheet.cell(row=first_5f_row, column=3).value == 1
+        )
+        if first_5f_row > 3 and not already:
+            sheet.insert_rows(first_5f_row, 2)
+            for column in day_to_column.values():
+                for offset, source_row in enumerate((1, 2)):
+                    source = sheet.cell(row=source_row, column=column)
+                    target = sheet.cell(
+                        row=first_5f_row + offset, column=column
+                    )
+                    target.value = source.value
+                    target.fill = copy(source.fill)
+            header_repeat_row = first_5f_row
+        elif already:
+            header_repeat_row = first_5f_row
+
+    max_row = sheet.max_row
     separator_row = max_row - 2
     footer_date_row = max_row - 1
     footer_weekday_row = max_row
     staff_last_row = separator_row - 1
-    # Floor所属の境目（次のスタッフとFloorが違う行）の下罫線を太くする
-    floor_boundary_rows = {
-        3 + index
-        for index in range(len(staff_floors) - 1)
-        if staff_floors[index] != staff_floors[index + 1]
-    }
-    day_to_column = _day_to_column(sheet, columns)
+    # Floor所属の境目（次のスタッフとFloorが違う行）の下罫線を太くする。
+    # 5Fの上に見出し行を入れた分、境目の行番号をずらす。
+    floor_boundary_rows = set()
+    for index in range(len(staff_floors) - 1):
+        if staff_floors[index] != staff_floors[index + 1]:
+            row = 3 + index
+            if header_repeat_row is not None and row >= header_repeat_row:
+                row += 2
+            floor_boundary_rows.add(row)
     month_last_day = calendar.monthrange(year, month)[1]
     spillover_columns = [
         column for day, column in day_to_column.items() if day > month_last_day
@@ -543,6 +571,11 @@ def _apply_monthly_appearance(excel_path, year, month, columns, count_columns=()
             top = medium
         if row == 2 and column >= 2:
             bottom = medium
+        if header_repeat_row is not None and column >= 2:
+            if row == header_repeat_row:
+                top = medium
+            if row == header_repeat_row + 1:
+                bottom = medium
         if row == staff_last_row and column >= 2:
             bottom = medium
         if row in floor_boundary_rows and column >= 2:

@@ -77,6 +77,29 @@ def test_monthly_floor_boundary_border_is_medium(tmp_path):
     assert sheet["B4"].border.bottom.style == "thin"
 
 
+def test_monthly_header_repeated_above_5f(tmp_path):
+    """5F担当者の上に日付・曜日の行が繰り返される。"""
+    rows = [
+        {"Name": name, "日付": day, "月間表示": "", "月間表示_赤": False}
+        for name in ("A", "B", "C")
+        for day in (1, 2)
+    ]
+    result_file = CalendarCreator.mk_monthly_shift_schedule(
+        pd.DataFrame(rows), 2026, 12, tmp_path, holidays=[],
+        staff_floors=[10, 5, 5],
+    )
+    sheet = openpyxl.load_workbook(result_file).active
+    # A行(3) の下に日付行(4)・曜日行(5)、その下に5FのB・C行
+    assert sheet["B3"].value == "A"
+    assert sheet["C4"].value == 1
+    assert sheet["D4"].value == 2
+    assert sheet["C5"].value == "火"  # 2026-12-01は火曜
+    assert sheet["B6"].value == "B"
+    assert sheet["B7"].value == "C"
+    assert sheet["C4"].border.top.style == "medium"
+    assert sheet["C5"].border.bottom.style == "medium"
+
+
 def test_monthly_spillover_columns_do_not_overwrite_first_days(tmp_path):
     """翌月分の表示ラベル1〜3が当月1〜3日の列幅・赤字を上書きしない。"""
     rows = [
