@@ -283,6 +283,37 @@ def _next_year_month(year_month):
     return f"{year:04d}-{month + 1:02d}"
 
 
+def _fiscal_year(year_month):
+    """年月文字列「2026-12」の年度（4月始まり）を返す。
+
+    例: 2026-04〜2027-03 は 2026 年度。同期変数は年度が
+    替わるごとに+1されるため、コピー元とコピー先の年度差を
+    数えるのに使う（#240）。
+    """
+    year, month = (int(part) for part in year_month.split("-"))
+    return year if month >= 4 else year - 1
+
+
+def _increment_sync_variable(record, increment):
+    """レコードの同期変数に increment を足した複製を返す（#240）。
+
+    同期変数が空欄・読めない値の場合はそのままにする
+    （勝手に数値を埋めない）。整数として読める値は整数のまま
+    返す（JSONに 3.0 のような小数を残さないため）。
+    """
+    copied = dict(record)
+    sync = copied.get("同期変数")
+    if isinstance(sync, bool) or sync is None:
+        return copied
+    try:
+        value = float(sync)
+    except (TypeError, ValueError):
+        return copied
+    value += increment
+    copied["同期変数"] = int(value) if value.is_integer() else value
+    return copied
+
+
 def ensure_next_month_records(staff_list, today=None):
     """翌月分のレコードが無ければ、今月分をコピーして用意する（#231）。
 
@@ -299,13 +330,19 @@ def ensure_next_month_records(staff_list, today=None):
     - コピー元は今月のレコード。今月分が無ければ、年月が設定された
       レコードの中でいちばん新しい月を使う。年月の設定された
       レコードが1件も無ければ何もしない
-    - コピーは年月だけを翌月に差し替えた複製で、元のリストの末尾に
+    - コピーは年月を翌月に差し替えた複製で、元のリストの末尾に
       追加する（入力のリスト自体は変更しない）
+    - コピー先がコピー元より後の年度になる場合（通常は3月分から
+      4月分を作るとき）は、同期変数に年度差の分だけ+1する（#240）。
+      3月に起動しなかった場合でも、4月分が無いまま5月分を
+      3月分から作るときに+1が漏れないよう、コピー先が4月か
+      どうかではなく年度差で判定する。同期変数が空欄の人は
+      空欄のままにする
 
     戻り値: (レコードのリスト, 作成情報)。
     作成情報は作成した場合のみ
     {"source": コピー元の年月, "created": 作成した翌月,
-     "count": 作成した件数}
+     "count": 作成した件数, "sync_increment": 同期変数への加算分}
     で、作成しなかった場合は None。
     """
     if today is None:
@@ -322,14 +359,25 @@ def ensure_next_month_records(staff_list, today=None):
     if not dated_months:
         return staff_list, None
     source = current if current in dated_months else dated_months[-1]
+    sync_increment = max(
+        0, _fiscal_year(next_month) - _fiscal_year(source)
+    )
     copied = [
-        {**record, "年月": next_month}
+        {
+            **_increment_sync_variable(record, sync_increment),
+            "年月": next_month,
+        }
         for record in staff_list
         if record.get("年月") == source
     ]
     if not copied:
         return staff_list, None
-    created = {"source": source, "created": next_month, "count": len(copied)}
+    created = {
+        "source": source,
+        "created": next_month,
+        "count": len(copied),
+        "sync_increment": sync_increment,
+    }
     return [*staff_list, *copied], created
 
 
