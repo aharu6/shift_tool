@@ -59,6 +59,24 @@ def test_monthly_appearance_matches_mode1_layout(tmp_path):
     assert sheet.page_setup.fitToHeight == 1
 
 
+def test_monthly_floor_boundary_border_is_medium(tmp_path):
+    """Floor所属の境目の下罫線が太線になる。"""
+    rows = [
+        {"Name": name, "日付": day, "月間表示": "", "月間表示_赤": False}
+        for name in ("A", "B", "C")
+        for day in (1, 2)
+    ]
+    result_file = CalendarCreator.mk_monthly_shift_schedule(
+        pd.DataFrame(rows), 2026, 12, tmp_path, holidays=[],
+        staff_floors=[10, 6, 6],
+    )
+    sheet = openpyxl.load_workbook(result_file).active
+    # A（部長）とB（化療）の境目だけ太線、BとCの間は細線
+    assert sheet["B3"].border.bottom.style == "medium"
+    assert sheet["C3"].border.bottom.style == "medium"
+    assert sheet["B4"].border.bottom.style == "thin"
+
+
 def test_monthly_spillover_columns_do_not_overwrite_first_days(tmp_path):
     """翌月分の表示ラベル1〜3が当月1〜3日の列幅・赤字を上書きしない。"""
     rows = [

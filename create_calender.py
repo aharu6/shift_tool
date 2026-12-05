@@ -449,7 +449,7 @@ def _mode1_mark_font_size(value):
     return 4
 
 
-def _apply_monthly_appearance(excel_path, year, month, columns, count_columns=()):
+def _apply_monthly_appearance(excel_path, year, month, columns, count_columns=(), staff_floors=()):
     """月間表の見た目を職場の決定済み勤務表に合わせる（#243）。
 
     前提の表形式は、先頭が空白列、次がスタッフ名列、その後ろに
@@ -459,7 +459,9 @@ def _apply_monthly_appearance(excel_path, year, month, columns, count_columns=()
     日付セルをほぼ正方形にし、名前列の両側など要所の罫線を
     太線（medium）にする。ただしA列の罫線は右側だけにする。
     日付セルの印は文字の表示幅に応じてフォントを小さくする
-    （#235、_mode1_mark_font_size）。赤字（#176）と土日色付け（#78）は
+    （#235、_mode1_mark_font_size）。staff_floors（スタッフ行の
+    並び順どおりのFloor ID）を渡すと、Floor所属が変わる境目の
+    下罫線を太線にする。赤字（#176）と土日色付け（#78）は
     先に付けておき、この関数では色を保ったまま書式だけ整える。
     """
     if not Path(excel_path).exists():
@@ -479,6 +481,12 @@ def _apply_monthly_appearance(excel_path, year, month, columns, count_columns=()
     footer_date_row = max_row - 1
     footer_weekday_row = max_row
     staff_last_row = separator_row - 1
+    # Floor所属の境目（次のスタッフとFloorが違う行）の下罫線を太くする
+    floor_boundary_rows = {
+        3 + index
+        for index in range(len(staff_floors) - 1)
+        if staff_floors[index] != staff_floors[index + 1]
+    }
     day_to_column = _day_to_column(sheet, columns)
     month_last_day = calendar.monthrange(year, month)[1]
     spillover_columns = [
@@ -536,6 +544,8 @@ def _apply_monthly_appearance(excel_path, year, month, columns, count_columns=()
         if row == 2 and column >= 2:
             bottom = medium
         if row == staff_last_row and column >= 2:
+            bottom = medium
+        if row in floor_boundary_rows and column >= 2:
             bottom = medium
         if row == separator_row and column >= 3:
             top = medium
@@ -597,9 +607,13 @@ def _apply_monthly_appearance(excel_path, year, month, columns, count_columns=()
     workbook.save(excel_path)
 
 
-def _apply_mode1_monthly_appearance(excel_path, year, month, columns):
+def _apply_mode1_monthly_appearance(
+    excel_path, year, month, columns, staff_floors=()
+):
     """mode1月間表の見た目調整（集計列なし）。"""
-    _apply_monthly_appearance(excel_path, year, month, columns)
+    _apply_monthly_appearance(
+        excel_path, year, month, columns, staff_floors=staff_floors
+    )
 
 
 def _calendar_dates_from_days(days: pd.Series, year: int, month: int) -> pd.Series:
@@ -616,6 +630,29 @@ def _calendar_dates_from_days(days: pd.Series, year: int, month: int) -> pd.Seri
 # mode1書き出し時のFloorグループ順（#244）:
 # 部長 → 化療 → 課長 → DI → 1-2F → 3F → 4F → 5F → 調剤室 → 外来
 _FLOOR_GROUP_ORDER = [10, 6, 13, 2, 1, 3, 4, 5, 8, 9]
+
+
+def _staff_floor_ids(names, staff):
+    """スタッフ名の並び順どおりにFloor IDのリストを返す。
+
+    staff に無い名前やFloorが読めない人は None にする。
+    月間表でFloor所属の境目に太線を引くために使う。
+    """
+    from config.floor_mapping import FLOOR_MAPPING
+
+    floors = []
+    for name in names:
+        floor_id = None
+        if staff is not None and name in staff.index:
+            floor = staff.loc[name].get('Floor')
+            if isinstance(floor, str):
+                floor = FLOOR_MAPPING.get(floor.strip())
+            try:
+                floor_id = int(floor)
+            except (TypeError, ValueError):
+                floor_id = None
+        floors.append(floor_id)
+    return floors
 
 
 def _sort_staff_names_for_display(names, staff):
@@ -1143,6 +1180,9 @@ class CalendarCreator:
                 year,
                 month,
                 columns=list(work_status_display.columns),
+                staff_floors=_staff_floor_ids(
+                    list(work_status_wide.index), optimizer.staff
+                ),
             )
 
     def _cleanup_weekly_df(week_df: pd.DataFrame, staff_info=None,year:int=None,month:int=None,) -> pd.DataFrame:
@@ -1569,7 +1609,7 @@ class CalendarCreator:
 
 
     @staticmethod
-    def mk_monthly_shift_schedule(df_result: pd.DataFrame, year: int, month: int, weekly_dir: Path, holidays=(), outpatient_names=(), offrequest_day=None):
+    def mk_monthly_shift_schedule(df_result: pd.DataFrame, year: int, month: int, weekly_dir: Path, holidays=(), outpatient_names=(), offrequest_day=None, staff_floors=()):
         """mode2の結果から月間シフト表を書き出す（#180）。
 
         行=スタッフ（mode1の出勤表と同じ並び）、列=日付で、冒頭に
@@ -1660,6 +1700,7 @@ class CalendarCreator:
             month,
             columns=list(frame.columns),
             count_columns=tuple(counts.columns),
+            staff_floors=staff_floors,
         )
         return monthly_file
 
