@@ -435,26 +435,28 @@ class OncallConstraints(BaseConstraint):
                 #外来所属スタッフは、希望日以外には当直を入れない（#110）。
                 #回数上限も「入力した希望の件数」までとし、下の月1回上限は
                 #外来には適用しない（希望が2日あれば2回まで入る）。
-                #翌月へのはみ出し期間は希望表自体が無いので対象外とし、
-                #従来どおり月1回までの制限を残す。
+                #翌月へのはみ出し期間（12月の1月1〜3日）も希望表に
+                #希望があればそれに従い、希望が無ければ入れない（#265）。
                 is_outpatient = self.staff.loc[staff, 'Floor'] in [9]
                 outpatient_request_days = set()
                 if is_outpatient:
                     outpatient_request_days = {
                         day
-                        for day in month_periods[0]
+                        for period in month_periods
+                        for day in period
                         if self._hope_matches(
                             self._get_hope_value(staff, day, default=7), {8}
                         )
                     }
-                    for day in month_periods[0]:
-                        if day in outpatient_request_days:
-                            continue
-                        for other_staff in self.staff.index:
-                            if staff != other_staff:
-                                pair_var = self.optimizer.get_oncall_pair(staff, other_staff, day)
-                                if pair_var is not None:
-                                    self.model.Add(pair_var == 0)
+                    for period in month_periods:
+                        for day in period:
+                            if day in outpatient_request_days:
+                                continue
+                            for other_staff in self.staff.index:
+                                if staff != other_staff:
+                                    pair_var = self.optimizer.get_oncall_pair(staff, other_staff, day)
+                                    if pair_var is not None:
+                                        self.model.Add(pair_var == 0)
 
                 #外来部門、役職者、育児中、または「当直月1回」列がTrueのスタッフの当直は月1回まで
                 #（外来は #110 のため、対象月の上限を希望件数に読み替える）
@@ -468,9 +470,14 @@ class OncallConstraints(BaseConstraint):
 
                     if total_oncalls_role:  # リストが空でない場合のみ制約追加
                         if is_outpatient:
-                            # 外来の上限は希望件数（希望日以外は上で除外済み
-                            # のため、実質的には希望日の割り当てと一致する）
-                            oncall_cap = len(outpatient_request_days)
+                            # 外来の上限は対象月の希望件数（希望日以外は
+                            # 上で除外済みのため、実質的には希望日の
+                            # 割り当てと一致する）
+                            oncall_cap = sum(
+                                1
+                                for day in outpatient_request_days
+                                if day in month_periods[0]
+                            )
                         else:
                             oncall_cap = 1
                         self.model.Add(sum(total_oncalls_role) <= oncall_cap)
@@ -489,8 +496,19 @@ class OncallConstraints(BaseConstraint):
                             if pair_var is not None
                         ]
                         if later_oncalls:
-                            self.model.Add(sum(later_oncalls) <= 1)
-                
+                            # 外来ははみ出し期間も希望件数まで（#265）、
+                            # それ以外は従来どおり期間内1回まで
+                            later_cap = (
+                                sum(
+                                    1
+                                    for day in outpatient_request_days
+                                    if day in period
+                                )
+                                if is_outpatient
+                                else 1
+                            )
+                            self.model.Add(sum(later_oncalls) <= later_cap)
+
                 elif self.staff.loc[staff,'当直']==True and self.staff.loc[staff,'休職']==False and self.staff.loc[staff,'Floor'] not in [9]:
                     print(f"当直可能かつ、休職しておらず、Floor!=外来のスタッフ: {staff}")
                     requires_monthly_assignment = staff in staff_with_candidate_days
