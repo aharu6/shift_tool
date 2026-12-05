@@ -440,8 +440,13 @@ def _create_next_month_records(records):
         f"{created['created']} のスタッフ条件が無かったため、"
         f"{created['source']} のレコードをコピーして "
         f"{created['count']} 名分を作成しました。"
-        "内容を確認し、変更があれば編集して保存してください。"
     )
+    if created.get("sync_increment"):
+        message += (
+            "年度更新のため、同期変数を"
+            f"+{created['sync_increment']}しました。"
+        )
+    message += "内容を確認し、変更があれば編集して保存してください。"
     return new_records, message
 
 

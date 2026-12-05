@@ -322,7 +322,10 @@ def test_next_month_created_on_12th_from_current_month():
     """12日以降は今月分をコピーして翌月分を作る。"""
     records = _records("2026-12", "2026-12")
     result, created = ensure_next_month_records(records, date(2026, 12, 12))
-    assert created == {"source": "2026-12", "created": "2027-01", "count": 2}
+    assert created == {
+        "source": "2026-12", "created": "2027-01", "count": 2,
+        "sync_increment": 0,
+    }
     january = [r for r in result if r["年月"] == "2027-01"]
     assert [r["Name"] for r in january] == ["スタッフ0", "スタッフ1"]
     # 入力のリスト自体は変更しない
@@ -341,7 +344,10 @@ def test_next_month_falls_back_to_latest_month():
     """今月分が無ければ、いちばん新しい月をコピー元にする。"""
     records = _records("2026-10", "2026-11")
     result, created = ensure_next_month_records(records, date(2026, 12, 15))
-    assert created == {"source": "2026-11", "created": "2027-01", "count": 1}
+    assert created == {
+        "source": "2026-11", "created": "2027-01", "count": 1,
+        "sync_increment": 0,
+    }
     assert result[-1] == {"年月": "2027-01", "Name": "スタッフ1"}
 
 
@@ -351,3 +357,36 @@ def test_next_month_not_created_without_dated_records():
     result, created = ensure_next_month_records(records, date(2026, 12, 15))
     assert created is None
     assert result == records
+
+
+def test_sync_variable_incremented_for_april():
+    """3月分から4月分を作るとき、同期変数が+1される（#240）。"""
+    records = [
+        {"年月": "2027-03", "Name": "スタッフ0", "同期変数": 2},
+        {"年月": "2027-03", "Name": "スタッフ1", "同期変数": 0},
+        {"年月": "2027-03", "Name": "スタッフ2", "同期変数": None},
+    ]
+    result, created = ensure_next_month_records(records, date(2027, 3, 12))
+    assert created["created"] == "2027-04"
+    assert created["sync_increment"] == 1
+    april = [r for r in result if r["年月"] == "2027-04"]
+    assert [r["同期変数"] for r in april] == [3, 1, None]
+    # コピー元の3月分は変わらない
+    assert [r["同期変数"] for r in records] == [2, 0, None]
+
+
+def test_sync_variable_not_incremented_within_fiscal_year():
+    """年度内のコピー（4月分から5月分）では同期変数を変えない。"""
+    records = [{"年月": "2027-04", "Name": "スタッフ0", "同期変数": 3}]
+    result, created = ensure_next_month_records(records, date(2027, 4, 12))
+    assert created["sync_increment"] == 0
+    assert result[-1]["同期変数"] == 3
+
+
+def test_sync_variable_incremented_when_april_was_skipped():
+    """3月に起動せず4月分が無いまま5月分を3月分から作っても+1される。"""
+    records = [{"年月": "2027-03", "Name": "スタッフ0", "同期変数": 2}]
+    result, created = ensure_next_month_records(records, date(2027, 4, 12))
+    assert created["created"] == "2027-05"
+    assert created["sync_increment"] == 1
+    assert result[-1]["同期変数"] == 3
