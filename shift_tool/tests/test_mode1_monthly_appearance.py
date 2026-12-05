@@ -1,10 +1,11 @@
-"""mode1月間表の見た目（#243）と新形式の読み戻しテスト。"""
+"""mode1月間表の見た目（#243・#235）と新形式の読み戻しテスト。"""
 from types import SimpleNamespace
 
 import openpyxl
 import pandas as pd
+import pytest
 
-from create_calender import CalendarCreator
+from create_calender import CalendarCreator, _mode1_mark_font_size
 from optimizer.mode2.mode2 import read_mode1_attendance_list
 
 
@@ -96,7 +97,7 @@ def test_mode1_monthly_appearance_matches_production_layout(tmp_path, monkeypatc
     assert blocks[-1][0] == "PM出"
     assert blocks[-1][1].color.rgb == "FFFF0000"
     assert blocks[-1][1].rFont == "ＭＳ Ｐゴシック"
-    assert blocks[-1][1].sz == 11
+    assert blocks[-1][1].sz == 5  # 表示幅8の印は5pt（#235）
 
     # 土曜色は下部見出しにも付き、区切りの空行には付かない
     assert sheet["E3"].fill.fgColor.rgb == "FF67D5EB"
@@ -121,3 +122,24 @@ def test_read_mode1_attendance_list_accepts_new_and_legacy_formats(
     legacy_frame = read_mode1_attendance_list(legacy)
     assert list(legacy_frame.columns) == ["Name", 1, 2, 3]
     assert legacy_frame.loc[0, 3] == "◎"
+
+
+@pytest.mark.parametrize(
+    ("mark", "expected"),
+    [
+        (None, 11),
+        ("", 11),
+        ("指", 11),
+        ("◎", 11),
+        ("学会", 7),
+        ("研修", 7),
+        ("AM有", 7),
+        ("PM指", 7),
+        ("AM指\nPM有", 6),
+        ("AM出PM出", 5),
+        ("AM指PM出", 5),
+        ("AM出PM出◎", 4),
+    ],
+)
+def test_mode1_mark_font_size_by_display_width(mark, expected):
+    assert _mode1_mark_font_size(mark) == expected
