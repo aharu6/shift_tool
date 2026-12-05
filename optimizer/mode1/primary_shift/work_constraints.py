@@ -153,6 +153,7 @@ class WorkConstraints(BaseConstraint):
         self.eligible_sections = self.get_eligible_sections#割り当て可能な業務名の制約を取得
         self.apply_attendance_constraints()#セクション毎の必要人数
         self.add_chemo_weekday_attendance_floor()#平日の化療出勤下限
+        self.add_chemo_saturday_attendance_floor()#土曜の化療出勤下限（#58）
         self.add_porifa_pair_guarantee()#ポリファ候補ペアの確保（#177）
         self.apply_weighted_dayworkpenalties()#配置ペナルティを適用
 
@@ -1192,6 +1193,57 @@ class WorkConstraints(BaseConstraint):
                 f"出勤可能{attendable_count}）"
             )
             self.model.Add(sum(work_vars) >= floor)
+
+    def add_chemo_saturday_attendance_floor(self):
+        """土曜日の化療配置可能者の出勤人数に下限（1名）を設ける（#58）。
+
+        mode2 の土曜化療は「終日出勤できる化療配置可能者」を候補とするため、
+        mode1 の時点で土曜の出勤者が 0 名だと、mode2 は配置不能で停止して
+        しまう（2026 年 12 月 5 日に実際に発生）。各土曜日に少なくとも
+        1 名の出勤を保証し、土曜化療の候補が必ず残るようにする。
+
+        数え方の決まり（2026-12-05 本人判断）:
+        - 当直の日は出勤変数が立つため、当直者も「出勤」に数える。
+        - 半日希望がある人は終日出勤にならないため数えない。
+        - 終日休みの希望（指・有・育など）や、mode2 で休み扱いになる
+          研修・学会の希望がある人は数えない。
+        - 数えられる人がいない土曜日は下限を設けない（解なし回避のため。
+          その場合は mode2 側が理由を提示して停止する）。
+
+        対象は当月内の土曜日のみとする（翌月へのはみ出し日は、翌月側の
+        作成で扱う）。
+        """
+        chemo_staff = [
+            staff for staff in self.staff.index
+            if 9 in self.eligible_sections.get(staff, [])
+        ]
+        if not chemo_staff:
+            return
+        last_day = calendar.monthrange(self.year, self.month)[1]
+        for day in range(1, last_day + 1):
+            if self._get_weekday(day) != 5:  # 土曜日のみ
+                continue
+            work_vars = []
+            for staff in chemo_staff:
+                if self.optimizer.get_half_day_hope(staff, day) is not None:
+                    continue  # 半日希望の日は終日出勤にならない
+                hope_value = self._get_hope_value(staff, day, default=7)
+                if self._is_full_day_off_hope(hope_value):
+                    continue  # 終日休みの希望がある人は数えない
+                hope_values = (
+                    hope_value
+                    if isinstance(hope_value, (list, tuple, set))
+                    else [hope_value]
+                )
+                if any(value in {6, 11} for value in hope_values):
+                    continue  # 研修・学会は mode2 では休み扱い
+                work_var = self.optimizer.get_primary_work_var(staff, day)
+                if work_var is None:
+                    continue
+                work_vars.append(work_var)
+            if not work_vars:
+                continue
+            self.model.Add(sum(work_vars) >= 1)
 
     def _porifa_pm_attendable(self, staff, day):
         """その日にポリファーマシーメンバーが PM 出勤できる見込みがあるか。
