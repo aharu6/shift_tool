@@ -66,6 +66,56 @@ def _concurrent_constraint(days=26):
     return constraint
 
 
+def _saturday_chemo_reasons_constraint():
+    """土曜化療の停止理由テスト用の constraint（2026-12-05を再現）。
+
+    化療プール P1〜P5 が全員配置できない土曜（5日）を持つ。
+    12・19・26日は P1 が候補になるため、停止対象は5日だけ。
+    """
+    constraint = ConcurrentConstraints.__new__(ConcurrentConstraints)
+    constraint.staff = pd.DataFrame(index=["P1", "P2", "P3", "P4", "P5", "X"])
+    constraint.days, constraint.year, constraint.month = 31, 2026, 12
+    constraint.holiday_dates = set()
+    constraint.get_eligible_sections = {
+        "P1": [9, 1], "P2": [9, 1], "P3": [9, 1], "P4": [9, 1],
+        "P5": [9],  # 調剤室には配置できない
+        "X": [1],  # 化療プール外
+    }
+    constraint.hope_list = pd.DataFrame(
+        7, index=constraint.staff.index, columns=range(1, 32)
+    )
+    constraint.hope_list.loc["P2", 5] = 14  # 指定休の希望
+    constraint.hope_list.loc["P3", 5] = 3  # 育の希望
+    constraint.hope_day_column_map = {day: day for day in range(1, 32)}
+    constraint.debug_enabled = False
+    marks = {"P1": "指", "P2": "指", "P3": "育", "P4": "○", "P5": "出", "X": "出"}
+    constraint.optimizer = SimpleNamespace(
+        get_attendance_status=lambda staff, day: day != 5 or staff == "P5",
+        get_period_attendance_status=(
+            lambda staff, day, period: day != 5 or staff == "P5"
+        ),
+        _attendance_value=lambda staff, day: marks[staff],
+        _normalize_attendance_mark=BaseShiftOptimizer._normalize_attendance_mark,
+    )
+    return constraint
+
+
+def test_saturday_chemo_stop_message_lists_reasons():
+    """候補0名の土曜は、プール全員の不可理由を提示して停止する（#58）。"""
+    constraint = _saturday_chemo_reasons_constraint()
+    with pytest.raises(ValueError) as excinfo:
+        constraint.add_mode2_saturday_chemo()
+    message = str(excinfo.value)
+    assert "2026-12-05" in message
+    assert "2026-12-12" not in message
+    assert "- P1: 終日出勤ではない、出勤表の記号は「指」" in message
+    assert "- P2: 希望が指、終日出勤ではない" in message
+    assert "- P3: 希望が育、終日出勤ではない" in message
+    assert "- P4: 終日出勤ではない、出勤表の記号は「○」" in message
+    assert "- P5: 調剤室に配置できない" in message
+    assert "- X:" not in message  # 化療プール外は理由に出さない
+
+
 def test_mode2_concurrent_days_eligibility_and_objective():
     constraint = _concurrent_constraint()
     penalties = constraint.add_mode2_safety_wg()
@@ -596,6 +646,11 @@ def _saturday_chemo_constraint(eligible):
         (staff, day, 11): constraint.model.NewBoolVar(f"chemo_{staff}_{day}")
         for staff in constraint.staff.index for day in range(1, 7)
     })
+    # 候補0名で停止するときの理由提示（#58）が使う optimizer の窓口
+    constraint.optimizer._attendance_value = lambda staff, day: ""
+    constraint.optimizer._normalize_attendance_mark = (
+        BaseShiftOptimizer._normalize_attendance_mark
+    )
     return constraint
 
 
@@ -617,7 +672,7 @@ def test_saturday_chemo_with_no_candidates_raises_clear_error():
     constraint.optimizer.register_objective_term = lambda name, term: None
     with pytest.raises(
         ValueError,
-        match=r"土曜化療の配置可能なスタッフがいない日があります: 2026-06-06（土）",
+        match=r"土曜化療の配置可能なスタッフがいないため停止します。\n2026-06-06（土）",
     ):
         constraint.add_mode2_saturday_chemo()
 

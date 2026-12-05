@@ -754,6 +754,44 @@ class ConcurrentConstraints(BaseConstraint):
             )
         ]
 
+    def _saturday_chemo_unavailable_reasons(self, day):
+        """
+        土曜化療の候補にならない理由を、化療（9）に配置できる
+        スタッフ全員分について文章のリストで返す（#58）。
+
+        候補者0名で停止するときに、誰が・なぜ配置できないのかを
+        ユーザーへ提示するためのもの。理由は次の観点で組み立てる:
+        - 調剤室（1）に配置できない
+        - 希望の内容（休み系と指定休）
+        - 終日出勤かどうか
+        - mode1出勤表の記号（そのまま載せ、理由が追えるようにする）
+        """
+        hope_names = {0: "休み", 3: "育", 5: "慶", 6: "研", 11: "学", 14: "指"}
+        lines = []
+        for staff in self.staff.index:
+            if 9 not in self.get_eligible_sections.get(staff, []):
+                continue
+            reasons = []
+            if 1 not in self.get_eligible_sections.get(staff, []):
+                reasons.append("調剤室に配置できない")
+            hope = self._get_hope_value(staff, day, default=7)
+            hope_codes = hope if isinstance(hope, (list, tuple)) else [hope]
+            hope_labels = [hope_names[code] for code in hope_codes if code in hope_names]
+            if hope_labels:
+                reasons.append(f"希望が{'・'.join(hope_labels)}")
+            attending = all(
+                self.optimizer.get_period_attendance_status(staff, day, period)
+                for period in ("AM", "PM")
+            )
+            if not attending:
+                reasons.append("終日出勤ではない")
+            mark = self.optimizer._normalize_attendance_mark(
+                self.optimizer._attendance_value(staff, day)
+            )
+            reasons.append(f"出勤表の記号は「{mark if mark else '（空白）'}」")
+            lines.append(f"- {staff}: {'、'.join(reasons)}")
+        return lines
+
     def add_mode2_saturday_chemo(self):
         """
         土曜化療の配置制約（#204）。
@@ -762,7 +800,9 @@ class ConcurrentConstraints(BaseConstraint):
         - 候補者が0名の日があると「1名以上」の制約が成立せず、
           ソルバー全体が解なし（INFEASIBLE）になり、原因が分かりにくい。
           そのため制約を作る前に候補者を確認し、0名の日があれば
-          対象日を明示した ValueError で停止する
+          停止する。停止時は、化療に配置できるスタッフ全員の
+          不可理由（希望・出勤表の記号など）を提示する
+          （#58、2026-12-05 決定: 理由を提示した上で止める）
         """
         # 候補者がいない土曜がないか、制約を作る前に確認する
         empty_days = [
@@ -773,15 +813,18 @@ class ConcurrentConstraints(BaseConstraint):
             and not self._saturday_chemo_available_staff(day)
         ]
         if empty_days:
-            dates = "、".join(
-                f"{self._get_date(day).strftime('%Y-%m-%d')}（土）"
-                for day in empty_days
-            )
+            details = []
+            for day in empty_days:
+                date_text = self._get_date(day).strftime('%Y-%m-%d')
+                details.append(f"{date_text}（土）:")
+                details.extend(
+                    "  " + line
+                    for line in self._saturday_chemo_unavailable_reasons(day)
+                )
             raise ValueError(
-                "土曜化療の配置可能なスタッフがいない日があります: "
-                f"{dates}。"
-                "mode1の出勤表で、その日に化療・調剤室の両方へ配置できて"
-                "終日出勤するスタッフが0名です。出勤表を確認してください。"
+                "土曜化療の配置可能なスタッフがいないため停止します。\n"
+                + "\n".join(details)
+                + "\n出勤表または希望を確認してください。"
             )
 
         for day in range(1, self.days + 1):
