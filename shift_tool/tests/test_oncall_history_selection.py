@@ -207,11 +207,16 @@ def test_mode1_passes_previous_year_worked_staff_to_optimizer(tmp_path, monkeypa
     pd.DataFrame({"blank": [None, None], "12月": [None, "Staff A"], 1: [None, None]}).to_excel(
         hope_path, index=False
     )
-    selected_paths = (
-        [str(staff_path)] * (3 if month == 12 else 2) + [str(hope_path)]
+    # スタッフ条件はJSON自動利用（#291）のため、ダイアログは希望リストのみ
+    monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda **_: str(hope_path))
+    monkeypatch.setattr(
+        "optimizer.mode1.mode1.default_staff_conditions_json_path",
+        lambda: staff_path,
     )
-    selected = iter(selected_paths)
-    monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda **_: next(selected))
+    monkeypatch.setattr(
+        "get_previous_data.default_staff_conditions_json_path",
+        lambda: staff_path,
+    )
     _inputs(monkeypatch, "2026", str(month), "10")
     monkeypatch.setattr(GetPreviousData, "_load_previous_month_shift", lambda *_: None)
     monkeypatch.setattr(GetPreviousData, "_load_previous_month_hope", lambda: None)

@@ -14,7 +14,10 @@ from config.floor_mapping import FLOOR_MAPPING
 from tkinter import filedialog
 import pandas as pd
 from optimizer.method.half_day import is_oncall_mark, parse_half_day
-from optimizer.method.staff_conditions import read_staff_conditions
+from optimizer.method.staff_conditions import (
+    default_staff_conditions_json_path,
+    read_staff_conditions,
+)
 import os
 iDir = os.path.abspath(os.path.dirname(__file__))
 
@@ -617,17 +620,13 @@ class GetPreviousData:
                 raise ValueError(f"前年{month}月シフトの{day}日列が存在しないか重複しています。")
             columns[day] = day_columns[0]
 
-        staff_path = filedialog.askopenfilename(
-            title=f"前年スタッフ条件ファイルを選択してください({year - 1}年{month}月)",
-            initialdir=iDir,
-            filetypes=[("Excel files", "*.xlsx *.xls")],
-        )
-        if not staff_path:
-            raise ValueError(f"前年{month}月のスタッフ条件ファイルが選択されませんでした。")
+        # 前年分も同じスタッフ条件JSONから年月で絞って読む（#291）。
+        # ファイル選択ダイアログは廃止した。
+        staff_path = str(default_staff_conditions_json_path())
         try:
-            staff_df = read_staff_conditions(staff_path)
+            staff_df = read_staff_conditions(staff_path, year - 1, month)
         except (OSError, ValueError, BadZipFile) as exc:
-            raise ValueError(f"前年{month}月のスタッフ条件ファイルを読み込めません: {exc}") from exc
+            raise ValueError(f"前年{month}月のスタッフ条件をJSONから読み込めません: {exc}") from exc
         if not {"Name", "Floor"}.issubset(staff_df.columns):
             raise ValueError(f"前年{month}月のスタッフ条件にName列またはFloor列がありません。")
         staff_df = normalize_name_index(

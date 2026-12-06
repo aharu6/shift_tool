@@ -96,11 +96,21 @@ def show_readme():
 def _create_staff_conditions_json_at_startup():
     """起動時にスタッフ条件JSONを作成する（#152）。
 
-    スタッフ条件フォルダに最新のxlsxがあれば取り込み、無ければ
-    列名のみの空JSONを作成する。既存のJSONの方が新しい場合は、
-    Webアプリ側の編集を守るため再作成しない。
+    作成は初回のみ（#291、2026-12-06 決定）: JSONがまだ無い場合に
+    スタッフ条件フォルダのxlsxから取り込んで作成する（無ければ
+    列名のみの空JSON）。既存のJSONがある場合は、xlsxの方が新しく
+    ても再作成しない。以後の更新はWebアプリ（スタッフ条件編集
+    アプリ）での操作を基本とする。
     失敗してもシフト作成は続行する。
     """
+    json_path = (
+        Path(__file__).resolve().parent
+        / "staff_conditions"
+        / "staff_conditions.json"
+    )
+    if json_path.exists():
+        print(f"スタッフ条件JSONは既存のものを使います: {json_path}")
+        return
     try:
         output_path, source_name, count, created = create_staff_conditions_json()
     except Exception as e:

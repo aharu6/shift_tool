@@ -29,12 +29,45 @@
 後段の比較（例: 同期変数 == 0）で取りこぼしが起きる。統一の内容は
 _clean_staff_conditions の docstring を参照。
 """
+from pathlib import Path
+
 import pandas as pd
 
 from staff_conditions.staff_conditions_json import (
     COLUMN_NAMES,
     load_staff_conditions,
 )
+
+
+def default_staff_conditions_json_path():
+    """スタッフ条件JSON（編集アプリが管理する正本）の既定パスを返す。
+
+    リポジトリ直下の staff_conditions/staff_conditions.json。
+    mode1・mode2 はファイル選択ダイアログを使わず、この JSON を
+    自動で使う（#291、2026-12-06 決定）。
+    """
+    return (
+        Path(__file__).resolve().parents[2]
+        / "staff_conditions"
+        / "staff_conditions.json"
+    )
+
+
+def read_default_staff_conditions(year, month):
+    """既定のスタッフ条件JSONから対象年月のレコードを読み込む（#291）。
+
+    JSON が無い場合は、初回取り込み（main.py 起動時、または編集
+    アプリの初回起動）で作成されるものなので、その旨を案内する
+    エラーを出す。
+    """
+    path = default_staff_conditions_json_path()
+    if not path.exists():
+        raise FileNotFoundError(
+            f"スタッフ条件JSONが見つかりません: {path}\n"
+            "初回は main.py の起動時、またはスタッフ条件編集アプリの"
+            "起動時に Excel から自動作成されます。"
+        )
+    return read_staff_conditions(path, year, month)
 
 
 def read_staff_conditions(path, year=None, month=None):
