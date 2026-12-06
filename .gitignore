@@ -88,3 +88,16 @@ optimizer/primary_shift/work_constraints.py
 staff_conditions.json
 staff_conditions/*.json
 !staff_conditions/staff_conditions_sample.json
+
+# 実行結果ファイル（実名を含むためpushしない）
+result/work_status_wide_*.xlsx
+result/work_status_wide_*.csv
+result/work_status_by_date_*.csv
+result/Shift_*.csv
+result/oncall_shift_*.csv
+result/staff_reasons_*.csv
+result/スタッフ条件_*.xlsx
+result/修正後*.xlsx
+result/薬剤部_*.xlsx
+result/debug/
+logs/shift_run_*.txt
