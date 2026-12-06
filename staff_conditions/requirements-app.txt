@@ -1,20 +1,10 @@
-# スタッフ条件編集用Webアプリ（Streamlit）専用の追加パッケージ一覧。
+# スタッフ条件編集用Webアプリ（Streamlit）のパッケージ一覧。
 #
+# Streamlit は本体の pyproject.toml の依存にも含まれているため、
+# 通常はリポジトリのルートで `uv sync` するだけで入る。
+# このファイルは、uv を使わずに個別インストールする場合の
+# 参照用として残している（バージョンは pyproject.toml と一致）。
 #
-# 本体の依存にある PyPI パッケージ「timedelta」が PyPI から削除されてしまい、
-# いま uv.lock を再生成（再解決）しようとすると timedelta が見つからず失敗する。
-# そのため、アプリ用のパッケージは本体のロックファイルを触らずに、
-# 既存の.venv へ個別に追加インストールする形にしている。
-# （timedelta はコードのどこからも import されておらず、将来この依存自体を
-# 外せば、本体のロックファイルに統合し直すことができる。）
-#
-# リポジトリのルートで実行する。
-# uv pip install --python.venv/bin/python -r staff_conditions/requirements-app.txt
-# ※ Windows では.venv/bin/python を.venv\Scripts\python.exe に読み替える。
-#
-#
-#.venv/bin/python -m streamlit run staff_conditions/app.py
+# .venv/bin/python -m streamlit run staff_conditions/app.py
 # ※ Windows では.venv\Scripts\python.exe -m streamlit run staff_conditions\app.py
-#
-# バージョンは、動作確認が取れているものを固定で指定する。
 streamlit==1.67.0

@@ -10,5 +10,6 @@ dependencies = [
     "ortools>=9.14.6206",
     "pandas>=2.3.3",
     "pytest>=9.0.2",
+    "streamlit==1.67.0",
     "workbook>=1.1",
 ]
