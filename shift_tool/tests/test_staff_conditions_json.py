@@ -390,3 +390,48 @@ def test_sync_variable_incremented_when_april_was_skipped():
     assert created["created"] == "2027-05"
     assert created["sync_increment"] == 1
     assert result[-1]["同期変数"] == 3
+
+
+# --- Excel年月表記揺れと既存JSONへの追記（#232） ---
+
+from staff_conditions.convert_staff_conditions import (
+    append_missing_months_from_xlsx,
+    parse_year_month_text,
+)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("スタッフ条件_2026_12", (2026, 12)),
+    ("スタッフ条件_２０２６年１２月", (2026, 12)),
+    ("スタッフ条件202612", (2026, 12)),
+    ("スタッフ条件_26年12月", (2026, 12)),
+    ("スタッフ条件_令和8年12月", (2026, 12)),
+    ("スタッフ条件_R8.12", (2026, 12)),
+    ("スタッフ条件_平成31年4月", (2019, 4)),
+    ("スタッフ条件_2026_13", None),
+    ("スタッフ条件_最新", None),
+])
+def test_parse_year_month_text_variants(text, expected):
+    """年月表記の揺れ（全角・2桁年・和暦・区切りなし）を読める。"""
+    assert parse_year_month_text(text) == expected
+
+
+def test_append_missing_months_only_adds_new_months(tmp_path):
+    """既存JSONにある月は上書きせず、無い月だけ追記する。"""
+    frame = pd.DataFrame(
+        {"Name": ["山田　太郎"], "Floor": ["調剤"], "Sex": ["M"]}
+    )
+    _write_staff_xlsx(tmp_path, "スタッフ条件_2026_11.xlsx", frame)
+    _write_staff_xlsx(tmp_path, "スタッフ条件_令和8年12月.xlsx", frame)
+    output = tmp_path / "staff_conditions.json"
+    existing = staff_dataframe_to_records(frame, year_month=(2026, 12))
+    existing[0]["Floor"] = "化療"  # アプリで編集済みの想定
+    save_staff_conditions(output, existing)
+
+    _, imported, _ = append_missing_months_from_xlsx(tmp_path, output)
+
+    assert imported == [("2026-11", "スタッフ条件_2026_11.xlsx", 1)]
+    records = load_staff_conditions(output)
+    assert [r["年月"] for r in records] == ["2026-12", "2026-11"]
+    december = [r for r in records if r["年月"] == "2026-12"][0]
+    assert december["Floor"] == "化療"

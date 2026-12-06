@@ -57,6 +57,7 @@ from staff_conditions.staff_conditions_json import (
     COLUMNS,
     COLUMN_NAMES,
     SCHEMA_VERSION,
+    load_staff_conditions,
     normalize_name,
     save_staff_conditions,
 )
@@ -68,19 +69,77 @@ DEFAULT_FOLDER = Path("読み込み用ファイル") / "スタッフ条件"
 DEFAULT_OUTPUT = Path(__file__).parent / "staff_conditions.json"
 
 
+def parse_year_month_text(text):
+    """文字列から (年, 月) を取り出す。読めなければ None（#232）。
+
+    対応する表記揺れ:
+    - 全角数字（２０２６年１２月）: NFKC で半角化してから読む
+    - 西暦4桁＋月（2026年12月 / 2026_12 / 2026-12 / 202612）
+    - 西暦2桁＋月（26年12月）: 2000年代として読む
+    - 和暦（令和8年12月 / R8.12、平成31年4月 / H31.4）
+
+    月としてあり得ない数（13 以上など）が読めた場合も None にする。
+    """
+    import unicodedata
+
+    normalized = unicodedata.normalize("NFKC", str(text))
+    candidates = []
+    # 和暦は西暦より先に判定する（「令和8年」の 8 を年と誤読しない）
+    for era_pattern, base_year in (
+        (r"令和\s*(\d{1,2})", 2018),
+        (r"平成\s*(\d{1,2})", 1988),
+        (r"(?<![A-Za-z])R\s*(\d{1,2})", 2018),
+        (r"(?<![A-Za-z])H\s*(\d{1,2})", 1988),
+    ):
+        match = re.search(
+            era_pattern + r"\s*年?\s*[-/.]?\s*(\d{1,2})\s*月?",
+            normalized,
+            re.IGNORECASE,
+        )
+        if match:
+            candidates.append(
+                (base_year + int(match.group(1)), int(match.group(2)))
+            )
+    # 西暦4桁（区切りなし 202612 も含む）
+    match = re.search(r"(\d{4})\s*年?\s*[-/_.]?\s*(\d{1,2})\s*月?", normalized)
+    if match:
+        candidates.append((int(match.group(1)), int(match.group(2))))
+    # 西暦2桁は「年」が付く表記だけを対象にする
+    match = re.search(r"(?<!\d)(\d{2})\s*年\s*(\d{1,2})\s*月", normalized)
+    if match:
+        candidates.append((2000 + int(match.group(1)), int(match.group(2))))
+    for year, month in candidates:
+        if 2000 <= year <= 2099 and 1 <= month <= 12:
+            return year, month
+    return None
+
+
 def _parse_year_month(path):
     """ファイル名から (年, 月) を取り出す。読めなければ None。
 
     例: スタッフ条件_2026_12.xlsx → (2026, 12)。
-    月としてあり得ない数（13 以上など）が読めた場合も None にする。
+    ファイル名で読めない場合は、シートの先頭付近（10行×10列）に
+    書かれた年月表記も探す（#232）。
     """
-    match = re.search(r"(\d{4})\D{0,3}?(\d{1,2})", path.stem)
-    if match is None:
+    year_month = parse_year_month_text(path.stem)
+    if year_month is not None:
+        return year_month
+    try:
+        from openpyxl import load_workbook
+
+        workbook = load_workbook(path, read_only=True, data_only=True)
+        sheet = workbook.active
+        for row in sheet.iter_rows(
+            min_row=1, max_row=10, max_col=10, values_only=True
+        ):
+            for value in row:
+                if isinstance(value, str):
+                    year_month = parse_year_month_text(value)
+                    if year_month is not None:
+                        return year_month
+    except Exception:
         return None
-    year, month = int(match.group(1)), int(match.group(2))
-    if not 1 <= month <= 12:
-        return None
-    return year, month
+    return None
 
 
 def _format_year_month(year_month):
@@ -327,6 +386,49 @@ def create_staff_conditions_json_all_months(
     if not imported:
         return output, [], skipped
     save_staff_conditions(output, records)
+    return output, imported, skipped
+
+
+def append_missing_months_from_xlsx(
+    folder=DEFAULT_FOLDER, output=DEFAULT_OUTPUT
+):
+    """既存JSONに無い月だけを、フォルダ内の xlsx から追記する（#232）。
+
+    編集アプリの起動時に使う。既にある月のレコードは一切
+    上書きしない（アプリで編集済みのデータを守るため）。
+    JSON が無い場合は何もしない（初回取り込みの担当）。
+
+    戻り値: (出力パス, 追記一覧, 読み飛ばし一覧)
+    追記一覧は (年月文字列, ファイル名, 件数) のリスト（年月順）。
+    """
+    output = Path(output)
+    if not output.exists():
+        return output, [], []
+    existing = load_staff_conditions(output)
+    existing_months = {
+        record.get("年月") for record in existing if record.get("年月")
+    }
+    by_month, undated = find_all_staff_conditions_xlsx(folder)
+    skipped = [path.name for path in undated]
+    records = list(existing)
+    imported = []
+    for year_month in sorted(by_month):
+        if _format_year_month(year_month) in existing_months:
+            continue
+        source = by_month[year_month]
+        try:
+            month_records = staff_dataframe_to_records(
+                read_staff_conditions(source), year_month=year_month
+            )
+        except Exception:
+            skipped.append(source.name)
+            continue
+        records.extend(month_records)
+        imported.append(
+            (_format_year_month(year_month), source.name, len(month_records))
+        )
+    if imported:
+        save_staff_conditions(output, records)
     return output, imported, skipped
 
 
