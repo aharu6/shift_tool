@@ -1100,9 +1100,15 @@ class CalendarCreator:
                 if 8 in raw_codes:
                     hope_red_cells.add(name_day)
                 return '◎'
+            # 外来スタッフは当直のみ記載で、明け（○）は表示しない（#285）
+            is_outpatient = row.get('外来有無') is True
             if str(row.get('明け', '')).strip() == '○':
+                if is_outpatient:
+                    return ''
                 return '○'
             if hope == '○':
+                if is_outpatient:
+                    return ''
                 # 希望表の当直明け（○）は、前日の当直が前月末で結果に現れない場合でも明けとして表示する
                 hope_red_cells.add(name_day)
                 return '○'
@@ -1179,6 +1185,13 @@ class CalendarCreator:
                     list(work_status_wide.index), optimizer.staff
                 )
             )
+            # 外来スタッフ（Floor・Floor2・Floor3 のいずれかが外来=9）の
+            # 名前集合。月間表での (◎のみ) 表記と明け除外に使う（#285）
+            outpatient_names = set(
+                df_result_cleaned.loc[
+                    df_result_cleaned['外来有無'] == True, 'Name'  # noqa: E712
+                ].astype(str)
+            )
             # 12月作成時は翌1月4日・5日の列も出す（#277）。
             # 配置計算は1月3日までで、4日・5日は希望と、
             # 当直明け（○）・明けの休み（指）だけを入れる。
@@ -1205,7 +1218,10 @@ class CalendarCreator:
                             work_status_wide.loc[name, extra_day - 1]
                         ).strip()
                         if '◎' in previous:
-                            marks.append('○')
+                            # 外来スタッフは明け（○）を表示しない（#285）
+                            marks.append(
+                                '' if str(name) in outpatient_names else '○'
+                            )
                             continue
                         if previous == '○':
                             marks.append('指')
@@ -1231,6 +1247,24 @@ class CalendarCreator:
                     extra_weekdays[extra_day] = weekday_names[
                         extra_date.weekday()
                     ]
+            # 外来スタッフの名前には「(◎のみ)」を付ける（#285、mode2の
+            # #261 と同じ）。希望由来の赤字セルも表示名に合わせて付け替える
+            if outpatient_names:
+                suffix = {
+                    name: f"{name}(◎のみ)"
+                    for name in work_status_wide.index
+                    if str(name) in outpatient_names
+                }
+                if suffix:
+                    work_status_wide = work_status_wide.rename(index=suffix)
+                    hope_red_cells = {
+                        (suffix.get(name, name), day)
+                        for name, day in hope_red_cells
+                    }
+                    hope_red_parts = {
+                        (suffix.get(name, name), day): parts
+                        for (name, day), parts in hope_red_parts.items()
+                    }
             # 曜日情報を抽出
             weekday = (
                 df_long.drop_duplicates('日付')
