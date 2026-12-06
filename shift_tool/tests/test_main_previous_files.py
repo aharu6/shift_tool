@@ -120,7 +120,7 @@ def test_load_previous_year_december_30_staff_from_selected_shift(tmp_path, monk
     })
     with pd.ExcelWriter(staff_path) as writer:
         staff.to_excel(writer, sheet_name="member_list", index=False, startrow=1)
-    monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda **_: str(staff_path))
+    monkeypatch.setattr("get_previous_data.default_staff_conditions_json_path", lambda: staff_path)
     previous = pd.DataFrame({
         "Name": ["指定休：9日", "Staff A", "Staff B", "Staff C", "Staff D", "Staff E", "Staff F（◎のみ）"],
         30.0: ["", "勤務", "休", "有", None, "◎", "◎"],
@@ -138,9 +138,12 @@ def test_load_previous_year_december_30_staff_rejects_missing_day():
         )
 
 
-def test_load_previous_year_december_30_staff_rejects_cancelled_staff_selection(monkeypatch):
-    monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda **_: "")
-    with pytest.raises(ValueError, match="選択されませんでした"):
+def test_load_previous_year_december_30_staff_rejects_unreadable_staff_json(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "get_previous_data.default_staff_conditions_json_path",
+        lambda: tmp_path / "missing.json",
+    )
+    with pytest.raises(ValueError, match="読み込めません"):
         GetPreviousData._load_previous_year_december_30_staff(
             2026, pd.DataFrame({"Name": ["Staff A"], "30": ["勤務"]})
         )
@@ -152,7 +155,7 @@ def test_load_previous_year_december_30_staff_rejects_unknown_name(tmp_path, mon
         pd.DataFrame({"Name": ["Staff A"], "Floor": ["病棟"]}).to_excel(
             writer, sheet_name="member_list", index=False, startrow=1
         )
-    monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda **_: str(staff_path))
+    monkeypatch.setattr("get_previous_data.default_staff_conditions_json_path", lambda: staff_path)
     with pytest.raises(ValueError, match="StaffB"):
         GetPreviousData._load_previous_year_december_30_staff(
             2026, pd.DataFrame({"Name": ["Staff B"], "30": ["勤務"]})
@@ -166,7 +169,7 @@ def test_load_previous_year_december_30_staff_excludes_outpatient_floor(tmp_path
         pd.DataFrame({"Name": ["Staff A"], "Floor": [floor]}).to_excel(
             writer, sheet_name="member_list", index=False, startrow=1
         )
-    monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda **_: str(staff_path))
+    monkeypatch.setattr("get_previous_data.default_staff_conditions_json_path", lambda: staff_path)
     assert GetPreviousData._load_previous_year_december_30_staff(
         2026, pd.DataFrame({"Name": ["Staff A"], "30": [None]})
     ) == set()
@@ -182,7 +185,7 @@ def test_load_previous_year_december_30_staff_classifies_marks(tmp_path, monkeyp
         pd.DataFrame({"Name": ["Staff A"], "Floor": ["病棟"]}).to_excel(
             writer, sheet_name="member_list", index=False, startrow=1
         )
-    monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda **_: str(staff_path))
+    monkeypatch.setattr("get_previous_data.default_staff_conditions_json_path", lambda: staff_path)
     result = GetPreviousData._load_previous_year_december_30_staff(
         2026, pd.DataFrame({"Name": ["Staff A"], "30": [mark]})
     )
@@ -204,8 +207,8 @@ def test_previous_year_worked_staff_uses_one_selected_shift_and_conditions(tmp_p
         **({days[2]: ["学会", "有", "出", "出"]} if len(days) == 3 else {}),
     })
     shift.to_excel(shift_path, index=False)
-    selections = iter([str(shift_path), str(staff_path)])
-    monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda **_: next(selections))
+    monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda **_: str(shift_path))
+    monkeypatch.setattr("get_previous_data.default_staff_conditions_json_path", lambda: staff_path)
 
     frame = GetPreviousData._load_previous_year_end_shift(2027, month)
     result = GetPreviousData._load_previous_year_worked_staff(2027, month, frame, days)

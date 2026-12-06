@@ -12,7 +12,10 @@ from ortools.sat.python import cp_model
 from create_calender import CalendarCreator
 from optimizer.method.baseshiftoptimizer import BaseShiftOptimizer
 from optimizer.method.calendar_dates import limit_schedule_input_columns
-from optimizer.method.staff_conditions import read_staff_conditions
+from optimizer.method.staff_conditions import (
+    default_staff_conditions_json_path,
+    read_staff_conditions,
+)
 from config.sections import PRIMARY_SECTIONS
 from config.concurrent_sections import CONCURRENT_SECTIONS
 
@@ -324,14 +327,18 @@ class Mode2Optimizer:
         holidays = jpholiday.month_holidays(year = year,month = month)
         
         
-        #スタッフ条件のシートを読み込み
-        staff_list_pass = tkinter.filedialog.askopenfilename(
-            title="スタッフ条件のファイルを選択してください",
-            initialdir=iDir
-        )
-        if not staff_list_pass:
-            print("エラー: スタッフ条件のファイルが選択されませんでした")
+        #スタッフ条件は編集アプリが管理するJSONを自動で使う（#291）。
+        #ファイル選択ダイアログは廃止した。
+        staff_list_pass = str(default_staff_conditions_json_path())
+        if not Path(staff_list_pass).exists():
+            print(
+                "エラー: スタッフ条件JSONが見つかりません: "
+                f"{staff_list_pass}\n"
+                "初回は起動時、またはスタッフ条件編集アプリの起動時に"
+                "Excelから自動作成されます。"
+            )
             return
+        print(f"スタッフ条件JSONを使います: {staff_list_pass}")
             
         #前月シフト表の読み込みはいらない
         #previous_month_shift = GetPreviousData._load_previous_month_shift()#前月のシフト

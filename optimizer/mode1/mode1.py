@@ -7,7 +7,10 @@ import pandas as pd
 from get_previous_data import GetPreviousData
 from required_staff import RequiredStaff
 from optimizer.method.staff_name_matching import build_former_name_map, normalize_name_index, normalize_staff_name, validate_name_alignment
-from optimizer.method.staff_conditions import read_staff_conditions
+from optimizer.method.staff_conditions import (
+    default_staff_conditions_json_path,
+    read_staff_conditions,
+)
 from optimizer.mode1.shift_optimizer import ShiftOptimizer
 from ortools.sat.python import cp_model
 from create_calender import CalendarCreator
@@ -52,16 +55,18 @@ class Mode1Optimizer:
         #月毎にスタッフ条件が変わるものは関数で変更(新人の条件など)
         
 
-        #スタッフ条件のシートを読み込み
-        staff_list_pass = tkinter.filedialog.askopenfilename(
-            title="スタッフ条件のファイルを選択してください",
-            initialdir=iDir,
-            filetypes=[("Excel files", "*.xlsx"), ("JSON files", "*.json"), ("All files", "*.*")]
-            
-        )
-        if not staff_list_pass:
-            print("エラー: スタッフ条件のファイルが選択されませんでした。")
+        #スタッフ条件は編集アプリが管理するJSONを自動で使う（#291）。
+        #ファイル選択ダイアログは廃止した。
+        staff_list_pass = str(default_staff_conditions_json_path())
+        if not Path(staff_list_pass).exists():
+            print(
+                "エラー: スタッフ条件JSONが見つかりません: "
+                f"{staff_list_pass}\n"
+                "初回は起動時、またはスタッフ条件編集アプリの起動時に"
+                "Excelから自動作成されます。"
+            )
             return 1
+        print(f"スタッフ条件JSONを使います: {staff_list_pass}")
 
         #旧姓→現姓の対応表を作る（#130・#70）。前月データの読み込み・集計で
         #旧姓を現姓に寄せて同一人物として扱うために使う。スタッフ条件の
@@ -248,7 +253,7 @@ class Mode1Optimizer:
             
             solver = cp_model.CpSolver()
             solver.parameters.log_search_progress = True  # 探索ログを有効化
-            solver.parameters.max_time_in_seconds = 1800 # タイムアウトを30分に設定（本番運用推奨）
+            solver.parameters.max_time_in_seconds = 900 # タイムアウトを15分に設定
             solver.parameters.relative_gap_limit = 0.03 # 最適性ギャップの制限を3%に設定
             validation_message = optimizer.model.Validate()
             print(f"\n=====モデル検証======\n")
