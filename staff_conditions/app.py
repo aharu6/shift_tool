@@ -62,6 +62,7 @@ import streamlit as st
 try:
     from convert_staff_conditions import (
         DEFAULT_FOLDER as XLSX_FOLDER,
+        append_missing_months_from_xlsx,
         create_staff_conditions_json_all_months,
     )
     from staff_conditions_json import (
@@ -75,6 +76,7 @@ try:
 except ImportError:  # pragma: no cover - 実行形態によるフォールバック
     from staff_conditions.convert_staff_conditions import (
         DEFAULT_FOLDER as XLSX_FOLDER,
+        append_missing_months_from_xlsx,
         create_staff_conditions_json_all_months,
     )
     from staff_conditions.staff_conditions_json import (
@@ -450,6 +452,36 @@ def _create_next_month_records(records):
     return new_records, message
 
 
+def _try_append_import():
+    """既存JSONに無い月を、過去のExcelから追記する（#232）。
+
+    初回取り込みと違い、既にある月は上書きしない。追記した
+    ときだけメッセージを返し、何もしなかった場合は None。
+    """
+    if not REAL_JSON_PATH.exists():
+        return None
+    folder = BASE_DIR.parent / XLSX_FOLDER
+    if not folder.exists():
+        return None
+    try:
+        _, imported, _ = append_missing_months_from_xlsx(
+            folder, REAL_JSON_PATH
+        )
+    except Exception:
+        return None
+    if not imported:
+        return None
+    total = sum(count for _, _, count in imported)
+    parts = [
+        f"{year_month}: {count}名" for year_month, _, count in imported
+    ]
+    return (
+        "Excelファイルから過去分を追記しました"
+        f"（合計{total}名: " + "、".join(parts) + "）。"
+        "既にある月のデータは上書きしていません。"
+    )
+
+
 def _init_session() -> None:
     """初回だけ、JSONを読み込んでセッションに初期値を入れる。
 
@@ -460,7 +492,9 @@ def _init_session() -> None:
     """
     if "records" in st.session_state:
         return
-    st.session_state["import_message"] = _try_first_run_import()
+    st.session_state["import_message"] = (
+        _try_first_run_import() or _try_append_import()
+    )
     st.session_state["next_month_message"] = None
     json_path = pick_json_path()
     st.session_state["source_name"] = json_path.name
