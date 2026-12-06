@@ -1223,6 +1223,10 @@ class WorkConstraints(BaseConstraint):
         for day in range(1, last_day + 1):
             if self._get_weekday(day) != 5:  # 土曜日のみ
                 continue
+            if self._is_holiday(day):
+                # 土曜と重なる祝日は休日体制で、mode2も土曜化療を
+                # 置かないため、出勤の下限は設けない（#288）
+                continue
             work_vars = []
             for staff in chemo_staff:
                 if self.optimizer.get_half_day_hope(staff, day) is not None:

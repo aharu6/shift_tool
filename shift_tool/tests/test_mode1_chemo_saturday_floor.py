@@ -35,7 +35,7 @@ class _StubOptimizer:
         return self._half_day_hopes.get((staff, day))
 
 
-def _build_constraint(staff_floors, hopes, chemo_staff=None, half_day_hopes=None):
+def _build_constraint(staff_floors, hopes, chemo_staff=None, half_day_hopes=None, holiday_dates=()):
     """WorkConstraints を __new__ で組み立て、土曜下限制約だけを適用する。
 
     staff_floors: {名前: Floor値}
@@ -66,7 +66,7 @@ def _build_constraint(staff_floors, hopes, chemo_staff=None, half_day_hopes=None
     constraint.days = days
     constraint.year = 2026
     constraint.month = 12
-    constraint.holiday_dates = set()
+    constraint.holiday_dates = set(holiday_dates)
     constraint.debug_enabled = False
     constraint.eligible_sections = {
         staff: ([9] if staff in chemo_staff else []) for staff in staff_floors
@@ -169,3 +169,13 @@ def test_non_chemo_staff_does_not_count():
     model, work_vars = _build_constraint(floors, {}, chemo_staff={"化療A", "化療B"})
     status = _solve_with_attendance(model, work_vars, {"調剤C"}, SATURDAY)
     assert status == cp_model.INFEASIBLE
+
+
+def test_saturday_floor_skips_holiday_saturday():
+    """土曜と重なる祝日は休日体制のため、出勤の下限を設けない（#288）。"""
+    import datetime
+
+    holidays = {datetime.date(2026, 12, 5)}  # 12/5（土）を祝日とする
+    model, work_vars = _build_constraint(CHEMO3, {}, holiday_dates=holidays)
+    status = _solve_with_attendance(model, work_vars, set(), SATURDAY)
+    assert status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
