@@ -20,7 +20,7 @@ mode1では `AM指` や `PM有` などの休み希望を守り、両半日が休
 
 1月への引き継ぎでは、12月の結果CSVに記録された午前・午後の確定状態と半休の種類を保持します。旧形式のCSVに時間帯情報がない場合は、出勤有無と当直のみを引き継ぎ、時間帯を1月に決定します。
 
-出勤者の専属配置と兼務配置を同時に求解し、`result/weekly/` に週ごとのExcelを保存します。同じ年月・週番号の既存ファイルは上書きされます。人数の不足・余剰はソフト制約として求解時に警告し、監査などの必須制約が両立しない場合は解なしになります。制限時間内に見つけた解は最適解とは限らないため、必ず人手で確認してください。
+出勤者の専属配置と兼務配置を同時に求解し、`result/weekly/` に週ごとのExcelを保存します。同じ年月・週番号の既存ファイルは上書きされます。人数の不足・余剰はソフト制約として求解時に警告し、監査などの必須制約が両立しない場合は解なしになります。求解の制限時間は60秒です。制限時間内に見つけた解は最適解とは限らないため、必ず人手で確認してください。
 
 半休者は勤務可能な時間帯のみ人数に含め、その時間帯の業務・会議に配置します。第2金曜カンファレンスは午前、役職者会議など他の会議は午後勤務者を対象とし、火曜ポリファは午後勤務者、火曜緩和回診専任は終日勤務者を対象とします。
 
@@ -195,18 +195,24 @@ mode1は週次Excelを出力しません。mode2の求解に成功すると `res
 ```text
 shift_tool/
 ├── main.py
+├── readme_app.py
+├── create_calender.py
+├── get_previous_data.py
 ├── optimizer/
-│   ├── __init__.py
-│   ├── assignment_constraints.py
-│   ├── base_constraint.py
-│   └── shift_optimizer.py
+│   ├── mode1/
+│   ├── mode2/
+│   └── method/
 ├── config/
 │   ├── sections.py
 │   ├── concurrent_sections.py
 │   └── ...
-├── requests/
+├── shift_requests/
 │   ├── mk_requests.py
 │   └── meeting_constraints.py
+├── staff_conditions/
+│   ├── app.py
+│   ├── staff_conditions.json
+│   └── ...
 ├── result/
 │   ├── Shift_YYYY_MM.csv
 │   ├── Shift_cleaned_YYYY_MM.csv
