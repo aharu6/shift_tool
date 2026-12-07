@@ -31,7 +31,11 @@ from openpyxl.styles import Border
 from run_log import RunLog,TeeStream
 from get_previous_data import GetPreviousData
 from optimizer.mode2.mode2 import Mode2Optimizer
-from staff_conditions.convert_staff_conditions import create_staff_conditions_json
+from staff_conditions.convert_staff_conditions import (
+    DEFAULT_FOLDER,
+    append_missing_months_from_xlsx,
+    create_staff_conditions_json,
+)
 
 iDir = os.path.abspath(os.path.dirname(__file__))
 
@@ -130,13 +134,18 @@ def show_staff_conditions_app():
 
 
 def _create_staff_conditions_json_at_startup():
-    """起動時にスタッフ条件JSONを作成する（#152）。
+    """起動時にスタッフ条件JSONを作成・追記する（#152、#304）。
 
     作成は初回のみ（#291、2026-12-06 決定）: JSONがまだ無い場合に
     スタッフ条件フォルダのxlsxから取り込んで作成する（無ければ
     列名のみの空JSON）。既存のJSONがある場合は、xlsxの方が新しく
     ても再作成しない。以後の更新はWebアプリ（スタッフ条件編集
     アプリ）での操作を基本とする。
+
+    既存のJSONがある場合は、フォルダ内のxlsxから「JSONに無い月」
+    だけを追記する（#304）。前年同月などのレコードが無いと
+    mode1が開始前に止まってしまうため、編集アプリを開かなくても
+    起動時に不足月を補えるようにする。既にある月は上書きしない。
     失敗してもシフト作成は続行する。
     """
     json_path = (
@@ -146,6 +155,7 @@ def _create_staff_conditions_json_at_startup():
     )
     if json_path.exists():
         print(f"スタッフ条件JSONは既存のものを使います: {json_path}")
+        _append_missing_staff_conditions_months(json_path)
         return
     try:
         output_path, source_name, count, created = create_staff_conditions_json()
@@ -158,6 +168,33 @@ def _create_staff_conditions_json_at_startup():
         print(f"スタッフ条件JSONは既存のものを使います（xlsxより新しいため再作成しません）: {output_path}")
     else:
         print(f"スタッフ条件JSONを作成しました（{source_name} から {count}名）: {output_path}")
+
+
+def _append_missing_staff_conditions_months(json_path):
+    """既存JSONに無い月を、スタッフ条件フォルダのxlsxから追記する（#304）。
+
+    編集アプリ起動時の追記（#232）と同じ関数を使い、対象フォルダは
+    リポジトリ直下の「読み込み用ファイル/スタッフ条件」にそろえる。
+    追記した月がある場合だけ知らせる。失敗しても処理は続行する。
+    """
+    folder = Path(__file__).resolve().parent / DEFAULT_FOLDER
+    if not folder.exists():
+        return
+    try:
+        _, imported, _ = append_missing_months_from_xlsx(folder, json_path)
+    except Exception as e:
+        print(f"スタッフ条件の不足月の追記に失敗しました（処理は続行します）: {e}")
+        return
+    if imported:
+        parts = [
+            f"{year_month}: {count}名"
+            for year_month, _, count in imported
+        ]
+        total = sum(count for _, _, count in imported)
+        print(
+            "スタッフ条件JSONに不足月を追記しました"
+            f"（合計{total}名: " + "、".join(parts) + "）"
+        )
 
 def create_shift_schedule():
     """
