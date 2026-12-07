@@ -20,7 +20,7 @@ import jpholiday
 import sys
 from pathlib import Path
 from mk_staff_column import MkStafflist
-from requests.mk_requests import MkRequests
+from shift_requests.mk_requests import MkRequests
 from optimizer.method.staff_name_matching import (
     normalize_name_index,
     normalize_name_list,
