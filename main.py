@@ -93,6 +93,42 @@ def show_readme():
         pass
 
 
+STAFF_CONDITIONS_APP_PATH = (
+    Path(__file__).resolve().parent / "staff_conditions" / "app.py"
+)
+
+
+def _staff_conditions_app_command():
+    """スタッフ条件編集アプリの起動コマンド（引数リスト）を返す。
+
+    起動方式はモード3（README閲覧）とそろえ、現在のPythonで
+    Streamlit をモジュール実行する（#305）。
+    """
+    return [
+        sys.executable,
+        "-m",
+        "streamlit",
+        "run",
+        str(STAFF_CONDITIONS_APP_PATH),
+    ]
+
+
+def show_staff_conditions_app():
+    """スタッフ条件編集アプリを起動する（モード4、#305）。
+
+    ブラウザが開き、スタッフ条件の編集画面が表示される。JSONの
+    作成・不足月の追記はアプリ側の起動処理で行われるため、
+    ここでは main.py 側のJSON作成は行わない。終了するときは
+    ブラウザのタブを閉じ、このコンソールで Ctrl+C を押す。
+    このプロセスは Streamlit が終了するまで待機する。
+    """
+    print("スタッフ条件アプリを起動します。終了するには Ctrl+C を押してください。")
+    try:
+        subprocess.run(_staff_conditions_app_command(), check=False)
+    except KeyboardInterrupt:
+        pass
+
+
 def _create_staff_conditions_json_at_startup():
     """起動時にスタッフ条件JSONを作成する（#152）。
 
@@ -137,15 +173,22 @@ def create_shift_schedule():
     print("初回の当直・出勤有無を決める場合は1を。\n")
     print("調整後の週間配置を決める場合は2を選択してください")
     print("使い方（README）を見る場合は3を選択してください")
-    mode = int(input("モードを選択してください（1、2または3）: "))
-    if mode not in [1, 2, 3]:
-        raise ValueError("エラー: 1、2または3を入力してください。最初からやり直してください")
+    print("スタッフ条件を編集する場合は4を選択してください")
+    mode = int(input("モードを選択してください（1、2、3または4）: "))
+    if mode not in [1, 2, 3, 4]:
+        raise ValueError("エラー: 1、2、3または4を入力してください。最初からやり直してください")
     else:
         print(f"選択されたモード: {mode}")
 
     if mode == 3:
         # README閲覧モードではスタッフ条件JSONの作成は行わない
         show_readme()
+        return
+
+    if mode == 4:
+        # スタッフ条件アプリ側でJSONの作成・追記を行うため、
+        # main.py 側のJSON作成は行わない
+        show_staff_conditions_app()
         return
 
     _create_staff_conditions_json_at_startup()
