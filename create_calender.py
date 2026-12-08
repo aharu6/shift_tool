@@ -34,6 +34,42 @@ def _is_truthy_flag(value):
         return False
 
 
+def _sort_weekly_names_by_display_order(week_df, staff_info):
+    """週間表の各セル内の名前をmode2の表示順に並べ替える（#181）。
+
+    セル内の名前は表示名に変換され、装飾（「(時短)」、半休、
+    「AM」「PM」接頭辞など）が付いているため、装飾を取り除いた
+    名前でスタッフ条件を引き、_mode2_display_sort_key の規則で
+    並べ替える。スタッフ条件に無い名前は最後に元の並びで残す。
+    staff_info が無い場合は何もしない。
+    """
+    if staff_info is None:
+        return week_df
+    lookup = {}
+    for name, row in staff_info.iterrows():
+        lookup[str(name)] = row
+        display = row.get('表示名')
+        if isinstance(display, str) and display.strip():
+            lookup[display.strip()] = row
+
+    def cell_key(item):
+        position, line = item
+        row = lookup.get(_weekly_base_name(line))
+        return _mode2_display_sort_key(row, position)
+
+    week_df = week_df.copy()
+    for row_label in week_df.index:
+        for column in week_df.columns:
+            cell = week_df.loc[row_label, column]
+            if pd.isna(cell) or "\n" not in str(cell):
+                continue
+            lines = str(cell).split("\n")
+            week_df.loc[row_label, column] = "\n".join(
+                line for _, line in sorted(enumerate(lines), key=cell_key)
+            )
+    return week_df
+
+
 def _weekly_base_name(name):
     """週間表の表示名から、同一人物の判定に使う素の名前を取り出す（#311）。
 
@@ -880,6 +916,52 @@ def _sort_staff_names_by_sync(names, staff):
             return (0, -float(sync), position)
         except (TypeError, ValueError):
             return (1, 0.0, position)
+
+    return [name for _, name in sorted(enumerate(names), key=sort_key)]
+
+
+def _mode2_display_sort_key(row, position):
+    """mode2表示順の並びキーを返す（#181）。
+
+    並び規則（2026-12-09 本人決定）:
+    1. スタッフ条件に「表示順」がある人は、表示順の昇順
+    2. 表示順がない人は、その後ろに同期変数の降順（空欄は最後）
+    3. それも同じなら、元の並び（position）を保つ
+
+    row はスタッフ条件の1行（Series）。None の場合は「表示順も
+    同期変数も無い」ものとして最後に回す。
+    """
+    if row is not None:
+        order = row.get('表示順')
+        if not isinstance(order, bool):
+            try:
+                if order is not None and not pd.isna(order):
+                    return (0, float(order), position)
+            except (TypeError, ValueError):
+                pass
+        sync = row.get('同期変数')
+        if not isinstance(sync, bool):
+            try:
+                if sync is not None and not pd.isna(sync):
+                    return (1, 0, -float(sync), position)
+            except (TypeError, ValueError):
+                pass
+    return (1, 1, 0.0, position)
+
+
+def _sort_staff_names_for_mode2(names, staff):
+    """スタッフ名をmode2の表示順に並べ替える（#181）。
+
+    表示順がある人は表示順の昇順、ない人はその後ろに同期変数の
+    降順で並べる。staff に無い名前は最後に元の並びで付ける。
+    mode2月間表で使う（mode1月間表の並びは #244 のままで変えない）。
+    """
+    def sort_key(item):
+        position, name = item
+        row = None
+        if staff is not None and name in staff.index:
+            row = staff.loc[name]
+        return _mode2_display_sort_key(row, position)
 
     return [name for _, name in sorted(enumerate(names), key=sort_key)]
 
@@ -1892,6 +1974,9 @@ class CalendarCreator:
                 lambda cell: pd.isna(cell) or not str(cell).strip()
             ).all():
                 week_df = week_df.drop(index='課長業務')
+            # セル内の名前を表示順に並べ替える（#181）。補充者の
+            # 候補順もこの並びに合わせるため、補充者併記の前に行う
+            week_df = _sort_weekly_names_by_display_order(week_df, staff_info)
             # 時短の監査者には補充者を併記する（#311）
             week_df = _add_jitan_audit_supplements(week_df)
             week_df = CalendarCreator._format_weekly_layout(week_df)
@@ -1926,15 +2011,16 @@ class CalendarCreator:
         （#261）。見た目はmode1月間表に合わせ、先頭に空白列、
         B1に作成月（太字）、B2に指定休数（offrequest_day が
         渡された場合）を置き、下部に見出しを繰り返す。
-        staff（スタッフ条件）を渡すと、行を全体で同期変数の
-        降順に並べ替える（Floor順なし、2026-12-05 本人指定）。
+        staff（スタッフ条件）を渡すと、行を全体で表示順に
+        並べ替える（表示順がある人は表示順の昇順、ない人は
+        同期変数の降順。Floor順なし、#181）。
         """
         wide = _pivot_staff_day_wide(df_result, '月間表示', '')
         if staff is not None:
-            # 全体を同期変数順にするため、Floor境目の太線と
+            # 全体を表示順にするため、Floor境目の太線と
             # 5F上の見出し行は付けない（staff_floors は渡さない）。
             wide = wide.reindex(
-                _sort_staff_names_by_sync(list(wide.index), staff)
+                _sort_staff_names_for_mode2(list(wide.index), staff)
             )
             staff_floors = ()
         suffix = {name: f"{name}(◎のみ)" for name in outpatient_names}
