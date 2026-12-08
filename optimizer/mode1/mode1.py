@@ -86,7 +86,7 @@ class Mode1Optimizer:
         )
         previous_month_shift = GetPreviousData._cleaning_previous_month_shift(previous_month_shift, former_name_map)
         #前月の希望（任意入力、#157）。前月シフトの「指」が希望の指定休か割り当てかを区別するために使う
-        previous_month_hope = GetPreviousData._load_previous_month_hope()
+        previous_month_hope = GetPreviousData._load_previous_month_hope(year=year, month=month)
         previous_month_oncall_staff_ids = GetPreviousData._extract_previous_month_oncall_staff_ids(
             previous_month_shift
         )

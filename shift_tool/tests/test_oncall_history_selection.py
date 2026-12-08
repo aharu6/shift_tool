@@ -219,7 +219,7 @@ def test_mode1_passes_previous_year_worked_staff_to_optimizer(tmp_path, monkeypa
     )
     _inputs(monkeypatch, "2026", str(month), "10")
     monkeypatch.setattr(GetPreviousData, "_load_previous_month_shift", lambda *_: None)
-    monkeypatch.setattr(GetPreviousData, "_load_previous_month_hope", lambda: None)
+    monkeypatch.setattr(GetPreviousData, "_load_previous_month_hope", lambda **_: None)
     monkeypatch.setattr(GetPreviousData, "_cleaning_previous_month_shift", lambda value, *_: value)
     monkeypatch.setattr(GetPreviousData, "_extract_previous_month_oncall_staff_ids", lambda _: {})
     monkeypatch.setattr(GetPreviousData, "_load_previous_month_oncall_staff_ids", lambda **_: {})
