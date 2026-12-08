@@ -34,6 +34,112 @@ def _is_truthy_flag(value):
         return False
 
 
+def _weekly_base_name(name):
+    """週間表の表示名から、同一人物の判定に使う素の名前を取り出す（#311）。
+
+    週間表の名前には、調剤室行の「AM」「PM」接頭辞（監査に入る人の
+    残り半日の表示）、「(時短)」、半休の「（AM休）」「（PM休）」、
+    当直の「 ◎」などの装飾が付く。補充者の候補判定では、これらを
+    取り除いた名前で同一人物かどうかを比べる。
+    """
+    text = str(name).strip()
+    for prefix in ("AM", "PM"):
+        if text.startswith(prefix) and len(text) > len(prefix):
+            text = text[len(prefix):]
+            break
+    text = text.replace(" ◎", "")
+    for decoration in ("（AM休）", "（PM休）", "(時短)"):
+        text = text.replace(decoration, "")
+    return text.strip()
+
+
+def _add_jitan_audit_supplements(week_df):
+    """時短の監査者に補充者を併記する（#311）。
+
+    時短者の勤務は9:00〜16:00で、監査の時間帯のうち8:30〜9:00と
+    16:00〜17:00が空くため、その不足時間帯だけを担う補充者を、
+    その日の調剤室担当者から選んで監査欄に併記する。
+
+    - 対象は監査AM・監査PMの両方で、監査者が時短者（名前に
+      「(時短)」が付いている）のときだけ付ける
+    - 補充者の候補は、その日の調剤室担当者のうち非時短の人。
+      時短者本人と、もう一方の監査担当者は除く。対象の時間帯が
+      半休の人も除く（午前監査なら（AM休）、午後監査なら（PM休））
+    - 優先順位は、その週の補充回数が少ない順。同数なら調剤室欄の
+      並び順
+    - 補充できる人がいない日は、時短者の名前だけのままにする
+    - 表記は、午前監査は「補充者 → 時短者」、午後監査は
+      「時短者 → 補充者」（補充者が担う時間帯側に置く）
+    - 補充者の名前は調剤室欄にも残る（この関数は監査欄だけを書き換える）
+
+    引数はピボット済みの週間表（行=専属業務、列=日付）。
+    書き換えた表を返す。
+    """
+    if "調剤室" not in week_df.index:
+        return week_df
+    audit_rows = [row for row in ("監査_AM", "監査_PM") if row in week_df.index]
+    if not audit_rows:
+        return week_df
+    week_df = week_df.copy()
+    supplement_counts = {}
+    for column in week_df.columns:
+        dispensing_cell = week_df.loc["調剤室", column]
+        if pd.isna(dispensing_cell):
+            continue
+        dispensing_names = [
+            line.strip()
+            for line in str(dispensing_cell).split("\n")
+            if line.strip()
+        ]
+        auditor_bases = {}
+        for row in audit_rows:
+            cell = week_df.loc[row, column]
+            if pd.isna(cell) or not str(cell).strip():
+                continue
+            auditor_bases[row] = _weekly_base_name(str(cell).split("\n")[0])
+        for row in audit_rows:
+            cell = week_df.loc[row, column]
+            if pd.isna(cell) or "(時短)" not in str(cell):
+                continue
+            auditor_text = str(cell).strip()
+            auditor_base = auditor_bases.get(row, "")
+            other_auditor = next(
+                (
+                    base
+                    for other_row, base in auditor_bases.items()
+                    if other_row != row
+                ),
+                "",
+            )
+            half_off = "（AM休）" if row == "監査_AM" else "（PM休）"
+            candidates = []
+            for line in dispensing_names:
+                if half_off in line:
+                    continue
+                base = _weekly_base_name(line)
+                if not base or base in (auditor_base, other_auditor):
+                    continue
+                if "(時短)" in line:
+                    continue
+                if base not in candidates:
+                    candidates.append(base)
+            if not candidates:
+                continue
+            chosen = min(
+                candidates,
+                key=lambda base: (
+                    supplement_counts.get(base, 0),
+                    candidates.index(base),
+                ),
+            )
+            supplement_counts[chosen] = supplement_counts.get(chosen, 0) + 1
+            if row == "監査_AM":
+                week_df.loc[row, column] = f"{chosen} → {auditor_text}"
+            else:
+                week_df.loc[row, column] = f"{auditor_text} → {chosen}"
+    return week_df
+
+
 def _hope_codes(value):
     """希望文字列（正規化済み）に対応する希望コードのリストを返す。"""
     code = HOPE_MAPPING.get(value)
@@ -1786,6 +1892,8 @@ class CalendarCreator:
                 lambda cell: pd.isna(cell) or not str(cell).strip()
             ).all():
                 week_df = week_df.drop(index='課長業務')
+            # 時短の監査者には補充者を併記する（#311）
+            week_df = _add_jitan_audit_supplements(week_df)
             week_df = CalendarCreator._format_weekly_layout(week_df)
             week_file = weekly_dir / f"Shift_week_{year}_{month:02d}_week{week_num}.xlsx"
             week_df.to_excel(week_file, index=True)
