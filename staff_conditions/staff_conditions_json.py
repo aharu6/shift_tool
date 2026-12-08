@@ -111,6 +111,7 @@ COLUMNS = [
     {"name": "旧姓", "type": "str", "optional": True},
     {"name": "表示名", "type": "str", "optional": True},
     {"name": "同期変数", "type": "int", "optional": True},
+    {"name": "表示順", "type": "int", "optional": True},
     {"name": "当直", "type": "bool", "optional": False},
     {"name": "当直月1回", "type": "bool", "optional": True},
     {"name": "休職", "type": "bool", "optional": False},
