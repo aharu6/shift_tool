@@ -3045,8 +3045,66 @@ class WorkConstraints(BaseConstraint):
 
         return {day: classify(day - 1) for day in range(-5, 1)}
 
+    def _fixed_offrequest_units(self, staff):
+        """
+        指定休として数えられることが確定している休みの単位数を返す（#314）。
+
+        単位は apply_offrequest_constraints の集計に合わせ、1日=2単位とする。
+        - 対象日は _offrequest_count_days（育休・産休の日を除いた当月の日）
+        - 全日の確定休みは _fixed_counted_off_days で数える
+        - 半日の希望は、任意勤務の対象でない場合に確定する「指」の
+          半日分を1単位として加える
+        """
+        if getattr(self, "_offrequest_excluded_days", None) is None:
+            self._offrequest_excluded_days = set()
+        if getattr(self, "_fixed_off_days", None) is None:
+            self._fixed_off_days = set()
+        count_days = self._offrequest_count_days(staff)
+        units = 2 * len(self._fixed_counted_off_days(staff, count_days))
+        for day in count_days:
+            half = self._half_day_hope(staff, day)
+            if half is None:
+                continue
+            optional = getattr(self.optimizer, "optional_half_work", {}).get(
+                (staff, day)
+            )
+            if optional is not None:
+                continue
+            units += sum(kind == "指" for kind in half[1].values())
+        return units
+
+    def _can_break_consecutive_without_counting(self, staff, day):
+        """
+        その日を休んでも指定休として数えられないかを返す（#314）。
+
+        数えられない日は、指定休の上限を超えずに連勤を切るのに使える。
+        次のいずれかに当てはまる日が該当する:
+        - 学会・研修・夏休み等の希望日（NON_COUNTED_HOPES）
+        - 通常日に配置候補がなく勤務不可となった日
+          （_offrequest_excluded_days）
+        - 月初日で、前月末に当直をしていた場合の当直明け
+
+        半日の希望がある日は、残り半日の休みが指定休として数えられる
+        可能性があるため、保守的に「使えない」側に倒す。
+        """
+        if self._half_day_hope(staff, day) is not None:
+            return False
+        hope_value = self._get_hope_value(staff, day, default=7)
+        if self._hope_matches(hope_value, self.NON_COUNTED_HOPES):
+            return True
+        if (staff, day) in getattr(self, "_offrequest_excluded_days", set()):
+            return True
+        if day == 1 and staff in self.prev_month_oncall_staff_ids:
+            return True
+        return False
+
     def add_consecutive_work_constraints(self):
-        """希望により確定した場合を除き、出勤・当直明けを連続6日までとする。"""
+        """希望により確定した場合を除き、出勤・当直明けを連続6日までとする。
+
+        例外として、指定休の確定数がすでに上限に達していて、当直明けでも
+        上限を超えずにも連勤を切れない場合は、その窓口をスキップする
+        （#314。2026年10月の実データで、この組み合わせが解なしになった）。
+        """
         for staff in self.staff.index:
             if 16 in self.eligible_sections.get(staff, []):
                 continue
@@ -3060,6 +3118,25 @@ class WorkConstraints(BaseConstraint):
                 "当直" not in self.staff.columns
                 or self._is_enabled_value(self.staff.loc[staff, "当直"])
             )
+            # 指定休の上限に余裕が無いか（#314）。当直ができるスタッフは
+            # 当直明けで連勤を切れるため対象にしない。
+            offrequest_day = getattr(self, "offrequest_day", None)
+            cap_full = (
+                offrequest_day is not None
+                and not can_request_oncall
+                and not is_on_leave
+                and self._fixed_offrequest_units(staff)
+                >= int(offrequest_day * 2)
+            )
+            fixed_off_days = getattr(self, "_fixed_off_days", set())
+
+            def must_work(day):
+                """その日は休むと指定休の上限を超えるため出勤せざるを得ないか。"""
+                if (staff, day) in fixed_off_days:
+                    return False
+                return not self._can_break_consecutive_without_counting(
+                    staff, day
+                )
             requests = {}
             forced_active = {}
             current_days = {}
@@ -3101,6 +3178,17 @@ class WorkConstraints(BaseConstraint):
                     print(
                         f"⚠️ {staff}: {start_date}〜{self._get_date(day)}は"
                         "希望により連続勤務が確定するため、連続勤務制約をスキップ"
+                    )
+                    continue
+                if cap_full and all(
+                    previous_days[d] if d <= 0 else must_work(d)
+                    for d in window
+                ):
+                    start_date = self._get_date(day) - datetime.timedelta(days=6)
+                    print(
+                        f"⚠️ {staff}: {start_date}〜{self._get_date(day)}は"
+                        "指定休の上限に余裕がなく連続勤務を切れないため、"
+                        "連続勤務制約をスキップ"
                     )
                     continue
                 self.model.Add(
