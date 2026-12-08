@@ -388,23 +388,96 @@ class GetPreviousData:
         last_week_df.attrs['oncall_counts'] = previous_month_oncall_counts
         return last_week_df
 
-    def _load_previous_month_hope():
-        """前月の希望ファイルを任意入力として読み込む（#157）。
+    def _find_previous_month_hope_candidates(year, month):
+        """前月の希望ファイルの候補をフォルダから探す（#210）。
+
+        「読み込み用ファイル/希望表」フォルダ内の xlsx のうち、
+        ファイル名から読める年月が作成月の前月と一致するものを
+        候補として返す（ファイル名の並び順）。年月判定には
+        スタッフ条件で使う表記ゆれ対応（#232）を再利用する。
+        フォルダが無い場合は空リスト。
+        """
+        from staff_conditions.convert_staff_conditions import (
+            parse_year_month_text,
+        )
+
+        prev_year, prev_month = GetPreviousData._get_previous_year_month(
+            year, month
+        )
+        folder = Path(iDir) / "読み込み用ファイル" / "希望表"
+        if not folder.exists():
+            return []
+        candidates = []
+        for path in sorted(folder.glob("*.xlsx")):
+            if parse_year_month_text(path.stem) == (prev_year, prev_month):
+                candidates.append(path)
+        return candidates
+
+    def _choose_previous_month_hope_path(year, month):
+        """前月の希望ファイルのパスを決める（#210）。
+
+        戻り値:
+        - Path: 使うファイルが決まった場合
+        - "dialog": ファイル選択ダイアログで選んでもらう場合
+        - None: 前月の希望を使わない場合（従来の記号判定）
+
+        候補が無い場合はダイアログにフォールバックする。候補が
+        ある場合はコンソールに番号付きの一覧と操作案内を表示し、
+        番号入力で選んでもらう（Enterのみはダイアログ、0は使わない）。
+        """
+        candidates = GetPreviousData._find_previous_month_hope_candidates(
+            year, month
+        )
+        if not candidates:
+            return "dialog"
+        print("前月の希望ファイルの候補が見つかりました:")
+        for index, path in enumerate(candidates, start=1):
+            print(f"  {index}: {path.name}")
+        print("操作案内:")
+        print("  番号を入力すると、そのファイルを前月の希望として使います")
+        print("  Enterキーのみを押すと、ファイル選択ダイアログが表示されます")
+        print("  0を入力すると、前月の希望を使わず、従来通りの記号判定になります")
+        answer = input("番号を入力してください: ").strip()
+        if answer == "0":
+            return None
+        if answer.isdigit() and 1 <= int(answer) <= len(candidates):
+            chosen = candidates[int(answer) - 1]
+            print(f"前月の希望ファイルに {chosen.name} を使います")
+            return chosen
+        if answer:
+            print("番号が正しくないため、ファイル選択ダイアログを表示します")
+        return "dialog"
+
+    def _load_previous_month_hope(year=None, month=None):
+        """前月の希望ファイルを任意入力として読み込む（#157、#210）。
 
         前月シフト表の「指」が、希望で取った指定休か割り当ての指定休かを
         区別するために使う。ファイルが選択されなかった場合や読み込みに
         失敗した場合はNoneを返し、呼び出し側は従来の記号判定に
         フォールバックする（前月希望は必須ではない）。
 
+        year/month が渡された場合は、先に「読み込み用ファイル/希望表」
+        フォルダから前月の候補を探し、コンソールで選んでもらう（#210）。
+        候補が無い場合と、year/month が無い場合は従来のダイアログ。
+
         戻り値は前月シフトと同じ形：Name列＋相対日列（"-1"が前月末日、
         過去8日分）。セルの値は希望の表記のまま（数値IDへの変換は
         ShiftOptimizer側で行う）。
         """
-        hope_path = tkinter.filedialog.askopenfilename(
-            title="前月の希望ファイルを選択してください（任意：キャンセルすると従来の記号判定で処理します）",
-            initialdir=iDir,
-            filetypes=[("Excel files", "*.xlsx")],
-        )
+        hope_path = "dialog"
+        if year is not None and month is not None:
+            hope_path = GetPreviousData._choose_previous_month_hope_path(
+                year, month
+            )
+        if hope_path is None:
+            print("前月希望ファイルを使わないため、従来の記号判定で処理します")
+            return None
+        if hope_path == "dialog":
+            hope_path = tkinter.filedialog.askopenfilename(
+                title="前月の希望ファイルを選択してください（任意：キャンセルすると従来の記号判定で処理します）",
+                initialdir=iDir,
+                filetypes=[("Excel files", "*.xlsx")],
+            )
         if not hope_path:
             print("前月希望ファイルが選択されなかったため、従来の記号判定で処理します")
             return None
