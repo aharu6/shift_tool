@@ -114,6 +114,7 @@ COLUMNS = [
     {"name": "当直", "type": "bool", "optional": False},
     {"name": "当直月1回", "type": "bool", "optional": True},
     {"name": "休職", "type": "bool", "optional": False},
+    {"name": "時短", "type": "bool", "optional": True},
     {"name": "Sex", "type": "str", "optional": False},
     {"name": "Floor", "type": "str", "optional": False},
     {"name": "Floor2", "type": "str", "optional": True},
@@ -271,8 +272,36 @@ def load_staff_conditions(path):
             f"未対応のバージョンです: {version} "
             f"（対応バージョン: {SCHEMA_VERSION}）"
         )
+    staff_list = _fill_missing_optional_columns(staff_list)
     validate_staff_list(staff_list)
     return staff_list
+
+
+def _fill_missing_optional_columns(staff_list):
+    """任意列（optional）のキーが無いレコードに None を補って返す（#241）。
+
+    「時短」のような任意列を後から追加しても、列の無い既存JSONを
+    そのまま読み込めるようにするための互換処理。任意列は
+    「無くてもよい」列なので、不足は None（未設定）として扱う。
+    必須列の不足はここでは補わず、validate_staff_list のエラーに
+    任せる。キーの並びは COLUMNS の定義順にそろえる。
+    """
+    optional_names = [
+        column["name"] for column in COLUMNS if column["optional"]
+    ]
+    filled = []
+    for staff in staff_list:
+        record = dict(staff)
+        for name in optional_names:
+            record.setdefault(name, None)
+        ordered = {
+            name: record[name] for name in COLUMN_NAMES if name in record
+        }
+        for name, value in record.items():
+            if name not in ordered:
+                ordered[name] = value
+        filled.append(ordered)
+    return filled
 
 
 def _next_year_month(year_month):

@@ -17,6 +17,23 @@ from optimizer.method.half_day import parse_half_day
 from config.hope_mapping import HOPE_MAPPING, normalize_hope_string
 
 
+def _is_truthy_flag(value):
+    """スタッフ条件の真偽値らしい値を bool に寄せて判定する。
+
+    読み込み時の型統一（#47）を通ったスタッフ条件では bool に
+    なっているが、テストなどから直接渡される場合に備えて、
+    1・"TRUE"・"1" なども True として扱う。
+    """
+    if value is True:
+        return True
+    if isinstance(value, str):
+        return value.strip().upper() in {"TRUE", "1"}
+    try:
+        return bool(value) and not pd.isna(value)
+    except (TypeError, ValueError):
+        return False
+
+
 def _hope_codes(value):
     """希望文字列（正規化済み）に対応する希望コードのリストを返す。"""
     code = HOPE_MAPPING.get(value)
@@ -1662,6 +1679,25 @@ class CalendarCreator:
             df_result['Name'] = df_result['Name'].map(
                 lambda name: display_names.get(name)
                 if pd.notna(display_names.get(name)) and str(display_names.get(name)).strip()
+                else name
+            )
+        # 時短スタッフは名前の末尾に「(時短)」を付ける（#241）。
+        # 半休・当直などの装飾より先に付けるので、表記は
+        # 「Name(時短)（AM休） ◎」のようになる。表示名が設定されて
+        # いるスタッフは、変換後の表示名の方に付ける。
+        if staff_info is not None and '時短' in staff_info.columns:
+            jitan_display_names = set()
+            for staff_name, row in staff_info.iterrows():
+                if not _is_truthy_flag(row.get('時短')):
+                    continue
+                display = row.get('表示名')
+                if pd.notna(display) and str(display).strip():
+                    jitan_display_names.add(str(display).strip())
+                else:
+                    jitan_display_names.add(staff_name)
+            df_result['Name'] = df_result['Name'].map(
+                lambda name: f"{name}(時短)"
+                if name in jitan_display_names
                 else name
             )
         if '半休' in df_result.columns:
