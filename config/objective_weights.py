@@ -23,6 +23,7 @@ WEIGHT_PREVIOUS_JANUARY_3_AVOIDANCE = 20#前年1月3日の勤務回避の重み
 WEIGHT_YEAR_END_BALANCE = 5#年末年始の出勤負担を前年と調整する重み（前年の年末年始勤務日数×今年の年末年始出勤に適用）
 WEIGHT_ONCALL_PREV_MONTH_BALANCE = 100000
 WEIGHT_ONCALL_TWO_PER_MONTH_HISTORY = 100
+WEIGHT_AKE_ALLOWANCE = 100000 # 明け許容（#301）の希望日の前日に当直を入れた場合のペナルティ。基本は休み希望なので、本当に必要な時だけ前日当直が入るように重くする
 
 # New fairness terms for consecut   ive work/off balance
 WEIGHT_CONSECUTIVE_WORK_FAIRNESS = 6#連続勤務の公平性に関する重み

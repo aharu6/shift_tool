@@ -84,6 +84,10 @@ def _full_day_display_hope(value, work_status):
         return '研'
     if codes == [11]:
         return '学会'
+    if 17 in codes and normalized.endswith('可'):
+        # 明け許容（#301）の「可」は申請時の注記なので、確定した
+        # 休みの表示からは外し、休みの種類だけを出す
+        return normalized[:-1]
     return normalized
 
 

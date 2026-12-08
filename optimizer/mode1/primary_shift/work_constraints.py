@@ -882,6 +882,9 @@ class WorkConstraints(BaseConstraint):
                     self._get_staff_column_value(staff, '休職')
                 )
                 #休職または希望休の場合は出勤不可とする
+                #明け許容（17、#301）の日も通常の休み希望と同じく終日休み。
+                #明けの日は朝9時で帰るため勤務はなく、許容されるのは
+                #「前日に当直が入ること」だけ（当直側の制約で扱う）
                 if is_on_leave or self._hope_matches(hope_value, forced_off_hopes):
                     self.model.Add(work_var == 0)
                     self.__dict__.setdefault("_fixed_off_days", set()).add((staff, day))# 固定休みの日を記録
@@ -1129,11 +1132,14 @@ class WorkConstraints(BaseConstraint):
         """希望が終日休みを意味するか（複合希望は全要素が休み系の場合のみ終日休み）。
 
         当直明け希望（16）も終日出勤不可として扱う。
+        明け許容（17）は休みの種類ではない修飾コードなので判定から除く（#301）。
+        例: [14, 17]（指可）は終日休み希望として扱う。
         """
         off_values = FORCED_OFF_HOPE_VALUES | {16}
         if isinstance(hope_value, (list, tuple, set)):
-            return bool(hope_value) and all(
-                value in off_values for value in hope_value
+            values = [value for value in hope_value if value != 17]
+            return bool(values) and all(
+                value in off_values for value in values
             )
         return hope_value in off_values
 

@@ -9,6 +9,7 @@ from config.objective_weights import (
     WEIGHT_PREVIOUS_JANUARY_3_AVOIDANCE,
     WEIGHT_ONCALL_PREV_MONTH_BALANCE,
     WEIGHT_ONCALL_TWO_PER_MONTH_HISTORY,
+    WEIGHT_AKE_ALLOWANCE,
 )
 from config.forced_off_hope_values import FORCED_OFF_HOPE_VALUES
 from config.oncall_rule_configs import SOFT_ONCALL_RULE_CONFIGS
@@ -56,6 +57,38 @@ class OncallConstraints(BaseConstraint):
         blocked = ONCALL_BLOCKED_TODAY_HOPES
         if optional is not None and optional[0] == "PM":
             blocked = blocked - {9}
+        return self._hope_matches(hope, blocked)
+
+    def _is_ake_allowance_hope(self, hope_value):
+        """希望が明け許容（コード17、#301）かどうかを返す。
+
+        明け許容は休み希望（○=16・有=4・指=14・夏=15）にコード17が
+        付いたもので、「翌日は終日休み（明け）のままでよいので、
+        前日に当直が入ってもよい」という許容を表す。当日朝9時で
+        帰るため、当日に勤務は発生しない。
+        """
+        codes = (
+            list(hope_value)
+            if isinstance(hope_value, (list, tuple, set))
+            else [hope_value]
+        )
+        return 17 in codes and any(
+            code in codes for code in (4, 14, 15, 16)
+        )
+
+    def _next_day_hope_blocks_oncall(self, staff, day, extra_blocked=frozenset()):
+        """翌日の希望が、その日の当直をブロックするかを返す。
+
+        明け許容（コード17、#301）の希望は「前日に当直があってもよい」
+        ことが前提なので、翌日ブロックの対象から除く。
+        """
+        next_day = day + 1
+        if next_day > self.days:
+            return False
+        hope = self._get_hope_value(staff, next_day, default=7)
+        if self._hope_matches(hope, {17}):
+            return False
+        blocked = set(ONCALL_BLOCKED_NEXT_DAY_HOPE_LABELS) | set(extra_blocked)
         return self._hope_matches(hope, blocked)
     def __init__(self, model,optimizer):
         super().__init__(model, optimizer)
@@ -228,6 +261,21 @@ class OncallConstraints(BaseConstraint):
                 self.model.Add(sum(oncall_pairs) ==0).OnlyEnforceIf(staff_oncall.Not())
                 # 1人が同じ日に複数の当直ペアへ入ることを防ぐ
                 self.model.Add(sum(oncall_pairs) <= 1)
+
+                # 明け許容（#301）: 翌日が明け許容の休み希望の日は、
+                # 当直を入れること自体は許可するが、基本は休み希望で
+                # あるため重いペナルティを課し、本当に必要な場合に
+                # だけ前日当直が入るようにする。当直が入れば翌日は
+                # 明け（○）となり、休暇は消費されない。
+                if day + 1 <= self.days:
+                    next_hope = self._get_hope_value(
+                        staff1, day + 1, default=7
+                    )
+                    if self._is_ake_allowance_hope(next_hope):
+                        self.optimizer.register_objective_term(
+                            f"ake_allowance_{staff1}_{day + 1}",
+                            WEIGHT_AKE_ALLOWANCE * staff_oncall,
+                        )
                 
                 
                 
@@ -331,7 +379,18 @@ class OncallConstraints(BaseConstraint):
                         
                     if self._hope_matches(hope_value, FORCED_OFF_HOPE_VALUES - {3, 5}):
                         staff_holidays.append(day)
-                        if day-1 >= 1:
+                        # 明け許容（コード17、#301）の日は、前日の当直を避けない。
+                        # 明け許容は「前日に当直が入り、翌日が明けになる」
+                        # ことを前提とするため、前日を避けると当直希望と衝突し
+                        # 解なしになる。当日は従来どおり当直を避ける。
+                        # hope_value は単一コードだとリストでなく数値で来る
+                        # ことがあるため、リスト化してから判定する。
+                        hope_codes = (
+                            hope_value
+                            if isinstance(hope_value, (list, tuple))
+                            else [hope_value]
+                        )
+                        if 17 not in hope_codes and day-1 >= 1:
                             staff_holidays.append(day-1)#休み希望の前日も避ける
                     
                     if self._hope_matches(hope_value, {5}):#慶弔休暇の日を避ける
@@ -1435,11 +1494,7 @@ class OncallConstraints(BaseConstraint):
                 continue
 
             requester = staff_list[0]#
-            next_day = day + 1
-            if next_day <= self.days and self._hope_matches(
-                self._get_hope_value(requester, next_day, default=7),
-                set(ONCALL_BLOCKED_NEXT_DAY_HOPE_LABELS),
-            ):
+            if self._next_day_hope_blocks_oncall(requester, day):
                 print(
                     f"[当直希望候補] day={day}, 希望者={requester}, 候補数=0, "
                     f"除外理由={{'本人の翌日希望': 1}}"
@@ -1468,11 +1523,7 @@ class OncallConstraints(BaseConstraint):
                 if self._oncall_blocked_today(partner, day):
                     reasons.append('当日の希望で当直不可')
 
-                next_day = day + 1
-                if next_day <= self.days and self._hope_matches(
-                    self._get_hope_value(partner, next_day, default=7),
-                    set(ONCALL_BLOCKED_NEXT_DAY_HOPE_LABELS) | {8},
-                ):
+                if self._next_day_hope_blocks_oncall(partner, day, {8}):
                     reasons.append('翌日の希望で前日当直不可')
 
                 partner_max_count = (
@@ -1561,6 +1612,9 @@ class OncallConstraints(BaseConstraint):
                     next_day = day + 1
                     if next_day <= self.days:
                         next_day_hope = self._get_hope_value(staff, next_day, default=7)
+                        # 明け許容（17）の希望は当直翌日の組み合わせが前提なので衝突としない（#301）
+                        if self._hope_matches(next_day_hope, {17}):
+                            continue
                         if self._hope_matches(next_day_hope, blocked_next_day_hopes):
                             # 当直希望翌日の希望がブロック対象に含まれている場合はエラーを発生させる
                             hope_value = next(
@@ -1677,12 +1731,9 @@ class OncallConstraints(BaseConstraint):
                             pair_is_allowed = False
                             break
 
-                        next_day = day + 1
                         #翌日が希望不可かどうかを確認
-                        if next_day <= self.days and self._hope_matches(
-                            self._get_hope_value(staff, next_day, default=7),
-                            set(ONCALL_BLOCKED_NEXT_DAY_HOPE_LABELS),
-                        ):
+                        #（明け許容の希望はブロックしない。#301）
+                        if self._next_day_hope_blocks_oncall(staff, day):
                             pair_is_allowed = False
                             break
 
