@@ -1136,17 +1136,38 @@ class OncallConstraints(BaseConstraint):
         """
         return self._build_soft_oncall_penalties('work_shift_prev')
 
+    def _fixed_oncall_pairs(self):
+        """引き継ぎで固定された当直ペアの集合を返す（#326）。
+
+        戻り値: {(日, frozenset({スタッフ1, スタッフ2}))}
+
+        12月からの引き継ぎ（結果CSV・希望表の色方式のどちらでも）で
+        固定されたペアは「決定済みの内容」なので、ペアリングの禁止
+        制約（同性・同フロア）よりも決定内容を優先する。年末年始の
+        ペアは同フロア同士など、通常のルールを人の判断で上書きして
+        決められている場合があるためである。
+        """
+        carryover = getattr(self.optimizer, "previous_december_carryover", None) or {}
+        pairs = carryover.get("oncall_pairs", {}) or {}
+        return {
+            (day, frozenset(pair)) for day, pair in pairs.items()
+        }
+
     #7.当直は同性のスタッフで構成
     def add_oncall_paring_constraints(self):
         """
         当直のペアリング設定,ハード制約
         - 同性のスタッフで構成
         """
-        print("当直のペアリング設定（同性）を適用します。") 
+        print("当直のペアリング設定（同性）を適用します。")
+        fixed_pairs = self._fixed_oncall_pairs()
         for day in range(1,self.days +1):
             for staff1 in self.staff.index:
                 for staff2 in self.staff.index:
                     if staff1 != staff2:
+                        #引き継ぎで固定されたペアは決定済みのため対象外（#326）
+                        if (day, frozenset((staff1, staff2))) in fixed_pairs:
+                            continue
                         #性別が異なる場合、当直ペアを禁止
                         if self.staff.loc[staff1,'Sex'] != self.staff.loc[staff2,'Sex']:
                             pair_var = self.optimizer.get_oncall_pair(staff1, staff2, day)
@@ -1161,9 +1182,13 @@ class OncallConstraints(BaseConstraint):
         """
         print("当直のペアリング設定（同フロア避ける）を適用します。")
         floor_penalties = []
+        fixed_pairs = self._fixed_oncall_pairs()
         for day in range(1,self.days +1):
             for i, staff1 in enumerate(self.staff.index):
                 for staff2 in self.staff.index[i+1:]:
+                    #引き継ぎで固定されたペアは決定済みのため対象外（#326）
+                    if (day, frozenset((staff1, staff2))) in fixed_pairs:
+                        continue
                     pair_var = self.optimizer.get_oncall_pair(staff1, staff2, day)
                     if pair_var is None:
                         continue
