@@ -38,8 +38,31 @@ def test_save_and_load_round_trip(tmp_path):
     save_staff_conditions(path, dummy_staff_list())
     assert load_staff_conditions(path) == dummy_staff_list()
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["version"] == 2
+    assert data["version"] == 3
     assert len(data["staff"]) == 3
+
+
+def test_load_migrates_version2_dropping_ri(tmp_path):
+    """バージョン2のファイルは、廃止したRI列を取り除いて読める（#321）。"""
+    staff_v2 = []
+    for record in dummy_staff_list():
+        old = dict(record)
+        old["RI"] = True
+        staff_v2.append(old)
+    path = tmp_path / "staff_conditions.json"
+    path.write_text(
+        json.dumps({"version": 2, "staff": staff_v2}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    loaded = load_staff_conditions(path)
+    assert loaded == dummy_staff_list()
+    assert all("RI" not in record for record in loaded)
+
+
+def test_columns_have_no_ri():
+    """RI列は廃止され、列定義に含まれない（#321）。"""
+    assert "RI" not in COLUMN_NAMES
+    assert "RI優先度" in COLUMN_NAMES
 
 
 def test_load_rejects_unknown_version(tmp_path):
@@ -310,18 +333,18 @@ def _records(*months):
     ]
 
 
-def test_next_month_not_created_before_10th():
-    """9日までは翌月分を作成しない。"""
+def test_next_month_not_created_before_12th():
+    """11日までは翌月分を作成しない。"""
     records = _records("2026-12")
-    result, created = ensure_next_month_records(records, date(2026, 12, 9))
+    result, created = ensure_next_month_records(records, date(2026, 12, 11))
     assert created is None
     assert result == records
 
 
-def test_next_month_created_on_10th_from_current_month():
-    """10日以降は今月分をコピーして翌月分を作る。"""
+def test_next_month_created_on_12th_from_current_month():
+    """12日以降は今月分をコピーして翌月分を作る。"""
     records = _records("2026-12", "2026-12")
-    result, created = ensure_next_month_records(records, date(2026, 12, 10))
+    result, created = ensure_next_month_records(records, date(2026, 12, 12))
     assert created == {
         "source": "2026-12", "created": "2027-01", "count": 2,
         "sync_increment": 0,

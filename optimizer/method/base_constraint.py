@@ -101,9 +101,7 @@ class BaseConstraint(ABC):
         has_ri_priority_column = 'RI優先度' in self.staff.columns
 
         for staff in self.staff.index:
-            ri_enabled = self._is_enabled_value(
-                self._get_staff_column_value(staff, 'RI')
-            )
+            ri_enabled = self._is_ri_member(staff)
             if not ri_enabled:
                 continue
 
@@ -114,6 +112,25 @@ class BaseConstraint(ABC):
 
     def get_ri_priority(self, staff):
         return self.ri_priority_map.get(staff, 99)
+
+    def _is_ri_member(self, staff):
+        """そのスタッフがRI担当かどうかを返す（#321）。
+
+        RIはスタッフ条件の「RI」列（フラグ）ではなく、所属フロアで
+        管理するよう統一した。Floor・Floor2・Floor3 のいずれかが
+        RI であれば担当とする。フロアの値は内部では数値ID
+        （FLOOR_MAPPING で RI=12）に正規化されているが、文字列
+        ラベル「RI」のまま渡される場合（テスト等）も担当として扱う。
+        """
+        for column in ("Floor", "Floor2", "Floor3"):
+            value = self._get_staff_column_value(staff, column)
+            if pd.isna(value):
+                continue
+            if value == 12:
+                return True
+            if isinstance(value, str) and value.strip() == "RI":
+                return True
+        return False
 
     def _get_staff_column_value(self, staff, column):
         """staff DataFrameに列が存在しない場合はNaNを返す"""
@@ -278,7 +295,7 @@ class BaseConstraint(ABC):
             jishu = self._get_staff_column_value(staff, '実習')
             nst_team = self._get_staff_column_value(staff, 'NST')
             masta_mentenance = self._get_staff_column_value(staff, 'マスター管理')
-            ri = self._get_staff_column_value(staff, 'RI')
+            ri = self._is_ri_member(staff)
             safety_wg = self._get_staff_column_value(staff, '医薬品安全使用WG')
             dem_round = self._get_staff_column_value(staff, '認知症せん妄ラウンド')
             infection_control = self._get_staff_column_value(staff, '感染管理,AST')
@@ -438,7 +455,7 @@ class BaseConstraint(ABC):
 #            jishu = self._get_staff_column_value(staff, '実習')専属業務のためスキップ
             nst_team = self._get_staff_column_value(staff, 'NST')
             masta_mentenance = self._get_staff_column_value(staff, 'マスター管理')
-            ri = self._get_staff_column_value(staff, 'RI')
+            ri = self._is_ri_member(staff)
             safety_wg = self._get_staff_column_value(staff, '医薬品安全使用WG')
             dem_round = self._get_staff_column_value(staff, '認知症せん妄ラウンド')
             infection_control = self._get_staff_column_value(staff, '感染管理,AST')

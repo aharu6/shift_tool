@@ -89,7 +89,7 @@ def test_primary_attendance_fairness_normalizes_by_available_days():
 def _make_concurrent_constraint_for_eligibility_test():
     model = cp_model.CpModel()
     staff = pd.DataFrame(
-        {"RI": [True, False, False], "NST": [False, True, False]},
+        {"Floor": ["RI", None, None], "NST": [False, True, False]},
         index=["RIStaff", "NSTStaff", "NoConcurrentStaff"],
     )
     constraint = ConcurrentConstraints.__new__(ConcurrentConstraints)

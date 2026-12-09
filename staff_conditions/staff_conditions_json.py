@@ -67,7 +67,11 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+
+# バージョン3（#321）: 「RI」列を廃止し、RI担当は所属フロア
+# （Floor・Floor2・Floor3）で管理するよう統一した。
+# バージョン2のファイルは読み込み時に RI キーを取り除いて移行する
 
 # スタッフ条件JSONの保存期間（#233）。レコードは年月ごとに増え続ける
 # ため、保存期間を超えた古い月のレコードを起動時に削除する。
@@ -113,6 +117,9 @@ YEAR_MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 #   主任以上     : 役職者かどうか（当直の月回数制限の自動判定に使う）
 #   必須メンバー : 会議等の必須メンバー指定（未設定なら None）
 #   緩和回診〜ICT: 各種チーム・回診・当番への所属フラグ
+#   RI           : 列は無い（#321で廃止）。RI担当かどうかは所属
+#                  フロア（Floor・Floor2・Floor3 のいずれかが "RI"）で
+#                  判定する。RI優先度は従来どおり専用の列で管理する
 #   RI優先度     : RI 担当の優先度（数値。未設定なら None）
 #   日曜出勤     : 日曜・祝日に出勤するかどうか
 COLUMNS = [
@@ -138,7 +145,6 @@ COLUMNS = [
     {"name": "実習", "type": "bool", "optional": False},
     {"name": "NST", "type": "bool", "optional": False},
     {"name": "マスター管理", "type": "bool", "optional": False},
-    {"name": "RI", "type": "bool", "optional": False},
     {"name": "RI優先度", "type": "int", "optional": True},
     {"name": "医薬品安全使用WG", "type": "bool", "optional": False},
     {"name": "認知症せん妄ラウンド", "type": "bool", "optional": False},
@@ -370,12 +376,33 @@ def _migrate_version1(staff_list):
     return migrated
 
 
+def _migrate_version2(staff_list):
+    """バージョン2のレコード列を、バージョン3の形に移行して返す。
+
+    バージョン3では「RI」列を廃止した（#321: RI担当は所属フロアで
+    管理する）。RI キーを取り除き、キーの並びを COLUMNS の定義順に
+    そろえる。RI の値は移行先では使わない（フロア側の登録が正）。
+    """
+    migrated = []
+    for staff in staff_list:
+        record = {name: value for name, value in staff.items()
+                  if name != "RI"}
+        migrated.append(
+            {name: record[name] for name in COLUMN_NAMES
+             if name in record}
+        )
+    return migrated
+
+
 def load_staff_conditions(path):
     """JSON ファイルからスタッフ一覧を読み込んで返す。
 
     - "version" が SCHEMA_VERSION（現行版）のファイルはそのまま読む
     - バージョン1のファイルは、年月=None を補って移行してから読む
-      （_migrate_version1）。それ以外の版数はエラーにする
+      （_migrate_version1）
+    - バージョン2のファイルは、廃止した「RI」列を取り除いて移行
+      してから読む（_migrate_version2、#321）
+    - それ以外の版数はエラーにする
       （形式変更に追随していない新しすぎるファイルの誤用防止）
     - 読み込んだ内容は validate_staff_list で検証する
     - 空データ用ファイルに付いている "columns" キーは無視する
@@ -386,6 +413,8 @@ def load_staff_conditions(path):
     version = data.get("version")
     if version == 1:
         staff_list = _migrate_version1(data["staff"])
+    elif version == 2:
+        staff_list = _migrate_version2(data["staff"])
     elif version == SCHEMA_VERSION:
         staff_list = data["staff"]
     else:
@@ -470,11 +499,11 @@ def ensure_next_month_records(staff_list, today=None):
     【背景】
     シフト作成（最適化）は対象月のレコードが無いとエラーになるため、
     翌月分のレコードは毎月手作業で用意する必要があった。シフト作成の
-    準備は毎月10日ごろから始まるので、それ以降に編集アプリが起動
+    準備は毎月12日ごろから始まるので、それ以降に編集アプリが起動
     したら、翌月分を自動で用意して手作業をなくす。
 
     【動作】
-    - today（省略時は今日）の日が 10 日より前なら何もしない
+    - today（省略時は今日）の日が 12 日より前なら何もしない
     - 翌月のレコードが1件でもあれば何もしない（編集済みの内容を
       上書きしないため）
     - コピー元は今月のレコード。今月分が無ければ、年月が設定された
@@ -497,7 +526,7 @@ def ensure_next_month_records(staff_list, today=None):
     """
     if today is None:
         today = date.today()
-    if today.day < 10:
+    if today.day < 12:
         return staff_list, None
     current = f"{today.year:04d}-{today.month:02d}"
     next_month = _next_year_month(current)

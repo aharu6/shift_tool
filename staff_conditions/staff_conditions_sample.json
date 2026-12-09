@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "staff": [
     {
       "年月": "2026-12",
@@ -22,7 +22,6 @@
       "実習": false,
       "NST": false,
       "マスター管理": false,
-      "RI": false,
       "RI優先度": null,
       "医薬品安全使用WG": true,
       "認知症せん妄ラウンド": false,
@@ -51,7 +50,6 @@
       "実習": false,
       "NST": false,
       "マスター管理": false,
-      "RI": false,
       "RI優先度": null,
       "医薬品安全使用WG": false,
       "認知症せん妄ラウンド": false,
@@ -80,7 +78,6 @@
       "実習": false,
       "NST": false,
       "マスター管理": false,
-      "RI": false,
       "RI優先度": null,
       "医薬品安全使用WG": false,
       "認知症せん妄ラウンド": false,
