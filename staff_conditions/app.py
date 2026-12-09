@@ -68,9 +68,13 @@ try:
     from staff_conditions_json import (
         COLUMNS,
         COLUMN_NAMES,
+        MIN_RETENTION_MONTHS,
         ensure_next_month_records,
+        load_retention_months,
         load_staff_conditions,
         normalize_name,
+        prune_old_staff_records,
+        save_retention_months,
         save_staff_conditions,
     )
 except ImportError:  # pragma: no cover - 実行形態によるフォールバック
@@ -82,9 +86,13 @@ except ImportError:  # pragma: no cover - 実行形態によるフォールバ�
     from staff_conditions.staff_conditions_json import (
         COLUMNS,
         COLUMN_NAMES,
+        MIN_RETENTION_MONTHS,
         ensure_next_month_records,
+        load_retention_months,
         load_staff_conditions,
         normalize_name,
+        prune_old_staff_records,
+        save_retention_months,
         save_staff_conditions,
     )
 
@@ -482,6 +490,30 @@ def _try_append_import():
     )
 
 
+def _try_prune():
+    """保存期間を超えた古い月のレコードを削除する（#233）。
+
+    保存期間はJSONの設定（編集アプリで変更可能、既定25か月）。
+    削除したときだけメッセージを返し、何もしなかった場合は None。
+    """
+    if not REAL_JSON_PATH.exists():
+        return None
+    try:
+        removed = prune_old_staff_records(REAL_JSON_PATH)
+    except Exception:
+        return None
+    if not removed:
+        return None
+    total = sum(removed.values())
+    parts = [
+        f"{year_month}: {count}名" for year_month, count in removed.items()
+    ]
+    return (
+        "保存期間を超えた古いスタッフ条件を削除しました"
+        f"（合計{total}名: " + "、".join(parts) + "）。"
+    )
+
+
 def _init_session() -> None:
     """初回だけ、JSONを読み込んでセッションに初期値を入れる。
 
@@ -495,6 +527,8 @@ def _init_session() -> None:
     st.session_state["import_message"] = (
         _try_first_run_import() or _try_append_import()
     )
+    # 追記の後、読み込みの前に古いレコードを削除する（#233）
+    st.session_state["prune_message"] = _try_prune()
     st.session_state["next_month_message"] = None
     json_path = pick_json_path()
     st.session_state["source_name"] = json_path.name
@@ -592,6 +626,9 @@ def main() -> None:
     if st.session_state.get("import_message"):
         st.info(st.session_state["import_message"])
 
+    if st.session_state.get("prune_message"):
+        st.info(st.session_state["prune_message"])
+
     if st.session_state.get("next_month_message"):
         st.info(st.session_state["next_month_message"])
 
@@ -605,6 +642,30 @@ def main() -> None:
         st.caption(
             f"読み込み中のファイル: {st.session_state['source_name']}"
         )
+
+    # --- 保存期間の設定（#233、実データのときだけ） ---
+    if st.session_state["source_name"] != SAMPLE_JSON_PATH.name:
+        with st.expander("保存期間の設定"):
+            st.caption(
+                "保存期間を超えた古い月のスタッフ条件は、このアプリと"
+                "main.pyの起動時に自動で削除されます。安全のため、"
+                f"{MIN_RETENTION_MONTHS}か月より短くは設定できません"
+                "（1月作成では前年12月・前年1月のスタッフ条件が"
+                "必要なため）。"
+            )
+            retention = st.number_input(
+                "保存期間（か月）",
+                min_value=MIN_RETENTION_MONTHS,
+                max_value=120,
+                value=load_retention_months(REAL_JSON_PATH),
+                step=1,
+                key="retention_months",
+            )
+            if st.button("保存期間を保存する"):
+                saved = save_retention_months(
+                    REAL_JSON_PATH, int(retention)
+                )
+                st.success(f"保存期間を{saved}か月に設定しました。")
 
     records = st.session_state["records"]
 
