@@ -140,3 +140,78 @@ def test_fixed_pair_exempt_from_pairing_bans():
     constraint, pair_var = build(None)
     constraint.model.Add(pair_var == 1)
     assert cp_model.CpSolver().Solve(constraint.model) == cp_model.INFEASIBLE
+
+
+def test_year_end_rule_exempts_carryover_fixed_days():
+    """引き継ぎで固定された日は、前年の年末年始ルールの対象外（#326）。
+
+    前年1月1日に出勤した人は、通常は今年の1月1日を休みに固定される。
+    しかし12月からの引き継ぎで1月1日が決定済みの場合は、
+    ルールより決定内容を優先し、休み固定を付けない。
+    """
+    from types import SimpleNamespace
+
+    from ortools.sat.python import cp_model
+
+    from optimizer.mode1.primary_shift.work_constraints import WorkConstraints
+
+    def build(carryover):
+        constraint = WorkConstraints.__new__(WorkConstraints)
+        constraint.model = cp_model.CpModel()
+        constraint.year = 2027
+        constraint.month = 1
+        constraint.previous_year_december_30_staff = set()
+        constraint.previous_december_31_staff = set()
+        constraint.previous_january_1_staff = {"StaffA"}
+        constraint.previous_january_2_staff = set()
+        constraint.previous_january_3_staff = set()
+        constraint.optimizer = SimpleNamespace(
+            previous_december_carryover=carryover
+        )
+        work_var = constraint.model.NewBoolVar("work")
+        # 希望なし（7=なし）で呼び出す
+        constraint._is_year_end_or_new_year(
+            1, "StaffA", work_var, 7, {1, 8, 9, 10}
+        )
+        return constraint, work_var
+
+    # 引き継ぎで固定された日: 休み固定が付かず、出勤を選べる
+    constraint, work_var = build({"attendance": {("StaffA", 1): True}})
+    constraint.model.Add(work_var == 1)
+    assert cp_model.CpSolver().Solve(constraint.model) == cp_model.OPTIMAL
+    assert ("StaffA", 1) not in getattr(constraint, "_fixed_off_days", set())
+
+    # 引き継ぎなし（対照）: 前年出勤者は休みに固定され、出勤を選べない
+    constraint, work_var = build(None)
+    constraint.model.Add(work_var == 1)
+    assert cp_model.CpSolver().Solve(constraint.model) == cp_model.INFEASIBLE
+
+
+def test_carryover_fixed_day_detection():
+    """引き継ぎで固定された日の判定（#326）。
+
+    引き継ぎの勤務固定に含まれる日だけが「固定された日」になり、
+    引き継ぎ自体がない場合はどの日も固定扱いにならない。
+    人数目標（祝日の人数一致）の免除判定に使う。
+    """
+    from types import SimpleNamespace
+
+    from optimizer.mode1.primary_shift.work_constraints import WorkConstraints
+
+    def build(carryover):
+        constraint = WorkConstraints.__new__(WorkConstraints)
+        constraint.optimizer = SimpleNamespace(
+            previous_december_carryover=carryover
+        )
+        return constraint
+
+    constraint = build(
+        {"attendance": {("StaffA", 1): True, ("StaffB", 2): False}}
+    )
+    assert constraint._is_carryover_fixed_day(1)
+    assert constraint._is_carryover_fixed_day(2)
+    assert not constraint._is_carryover_fixed_day(3)
+
+    constraint = build(None)
+    assert not constraint._is_carryover_fixed_day(1)
+    assert constraint._get_carryover_fixed_attendance() == {}
