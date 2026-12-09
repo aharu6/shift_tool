@@ -432,7 +432,7 @@ def _create_next_month_records(records):
     """翌月分のレコードが無ければ、今月分をコピーして保存する（#231）。
 
     判定と複製は staff_conditions_json.ensure_next_month_records が
-    行う（12日以降の起動で、翌月分がまだ無いときだけ作成する）。
+    行う（10日以降の起動で、翌月分がまだ無いときだけ作成する）。
     作成したらその場で実データJSONへ保存し、シフト作成（最適化）が
     すぐ読めるようにする。保存に失敗してもアプリ自体は止めず、
     元のレコードのまま続ける（次回起動時にまた試す）。
@@ -612,8 +612,8 @@ def main() -> None:
         4. 表示した行と全体の行の対応をセッションに覚えておき、
            次回の反映で使う
     """
-    st.set_page_config(page_title="スタッフ条件編集アプリ", layout="wide")
-    st.title("スタッフ条件編集アプリ")
+    st.set_page_config(page_title="スタッフ条件エディタ", layout="wide")
+    st.title("スタッフ条件エディタ")
 
     _init_session()
     if st.session_state["load_error"]:
