@@ -290,3 +290,85 @@ def test_records_to_frame_rejects_unknown_bool_value():
     """bool 列に変換できない値があれば黙って通さずエラーにする。"""
     with pytest.raises(ValueError):
         records_to_frame([_frame_record(緩和回診="yes")])
+
+
+# ---------- filter_indices（フラグ・数値での複合絞り込み、#320） ----------
+
+
+def test_filter_flag_columns_are_all_bool_columns():
+    """絞り込み対象のフラグ列が、実在するbool列だけであることを確認する。
+
+    RIはFloorで管理する仕様（#321）のため、フラグには含めない。
+    """
+    from staff_conditions.app import COLUMN_DEFS, FILTER_FLAG_COLUMNS
+
+    assert len(FILTER_FLAG_COLUMNS) == 13
+    for name in FILTER_FLAG_COLUMNS:
+        assert COLUMN_DEFS[name]["type"] == "bool"
+    assert "RI" not in FILTER_FLAG_COLUMNS
+
+
+def test_filter_by_flags_uses_and():
+    """フラグはAND条件: 選んだフラグすべてがオンの人だけが残る。
+
+    ダミーデータでは、主任以上は山田・佐藤、日曜出勤は佐藤・鈴木、
+    ポリファーマシーチームは佐藤のみ。
+    """
+    records = dummy_staff_list()
+    assert filter_indices(records, "", "すべて", flags=["主任以上"]) == [0, 1]
+    assert filter_indices(
+        records, "", "すべて", flags=["主任以上", "日曜出勤"]
+    ) == [1]
+    assert filter_indices(
+        records, "", "すべて", flags=["ポリファーマシーチーム"]
+    ) == [1]
+    # フラグ未選択なら絞らない
+    assert filter_indices(records, "", "すべて", flags=[]) == [0, 1, 2]
+
+
+def test_filter_by_sync_value():
+    """同期変数は値の完全一致、未設定の選択もできる。
+
+    ダミーデータでは同期変数は山田=29、佐藤=18、鈴木=未設定。
+    """
+    from staff_conditions.app import VALUE_UNSET
+
+    records = dummy_staff_list()
+    assert filter_indices(records, "", "すべて", sync_value=29) == [0]
+    assert filter_indices(records, "", "すべて", sync_value=18) == [1]
+    assert filter_indices(
+        records, "", "すべて", sync_value=VALUE_UNSET
+    ) == [2]
+
+
+def test_filter_by_ri_priority_unset():
+    """RI優先度も値・未設定で絞れる（ダミーは全員未設定）。"""
+    from staff_conditions.app import VALUE_UNSET
+
+    records = dummy_staff_list()
+    assert filter_indices(
+        records, "", "すべて", ri_priority=VALUE_UNSET
+    ) == [0, 1, 2]
+    assert filter_indices(records, "", "すべて", ri_priority=1) == []
+
+
+def test_filter_combines_flags_and_values():
+    """フラグ・数値・名前・フロアは組み合わせて使える。"""
+    records = dummy_staff_list()
+    assert filter_indices(
+        records, "", "調剤", flags=["日曜出勤"], sync_value=18
+    ) == [1]
+    assert filter_indices(
+        records, "佐藤", "すべて", flags=["主任以上"], sync_value=29
+    ) == []
+
+
+def test_value_options_lists_values_and_unset():
+    """値の選択肢は「すべて＋値の昇順＋未設定（あれば）」になる。"""
+    from staff_conditions.app import VALUE_ALL, VALUE_UNSET, value_options
+
+    records = dummy_staff_list()
+    assert value_options(records, "同期変数") == [
+        VALUE_ALL, 18, 29, VALUE_UNSET,
+    ]
+    assert value_options(records, "RI優先度") == [VALUE_ALL, VALUE_UNSET]

@@ -114,6 +114,29 @@ NAME_COLUMNS = ("Name", "表示名", "旧姓")
 MONTH_ALL = "すべて"  # 全月分を表示する
 MONTH_UNSET = "未設定"  # 年月が未設定（None）のレコードだけを表示する
 
+# 値での絞り込み（同期変数・RI優先度）の選択肢で使う特殊な値。
+VALUE_ALL = "すべて"  # その列では絞らない
+VALUE_UNSET = "未設定"  # その列が未設定（None）のレコードだけを表示する
+
+# フラグでの絞り込み対象にする列（#320）。選んだフラグすべてに
+# チェックが付いている（True）レコードだけに絞る。
+# RIはFloorで管理する仕様（#321）のため、フラグには含めない。
+FILTER_FLAG_COLUMNS = (
+    "主任以上",
+    "必須メンバー",
+    "緩和回診",
+    "心不全回診",
+    "ポリファーマシーチーム",
+    "実習",
+    "NST",
+    "マスター管理",
+    "医薬品安全使用WG",
+    "認知症せん妄ラウンド",
+    "日曜出勤",
+    "感染管理,AST",
+    "ICT",
+)
+
 
 def pick_json_path() -> Path:
     """読み込むJSONファイルのパスを返す。
@@ -241,7 +264,49 @@ def apply_editor_changes(records, view_indices, changes):
     return result
 
 
-def filter_indices(records, keyword, floor, month=MONTH_ALL):
+def _flag_is_on(value):
+    """フラグ列の値が「オン（True）」かどうかを返す。
+
+    JSONでは真偽値で保存されるが、文字列で入っている場合も
+    オンとして扱う（読み込み直後の表記ゆれ対策）。
+    """
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "1"}
+    return bool(value)
+
+
+def _matches_value_filter(value, selected):
+    """値での絞り込み（同期変数・RI優先度）の一致判定。
+
+    - "すべて"（または未指定）なら常に一致（絞らない）
+    - "未設定" なら、値が未設定（None）のレコードだけ一致
+    - それ以外は、値が選択した値と完全一致するレコードだけ一致
+    """
+    if selected is None or selected == VALUE_ALL:
+        return True
+    if selected == VALUE_UNSET:
+        return value is None
+    return value == selected
+
+
+def value_options(records, column_name):
+    """値での絞り込みの選択肢一覧を返す。
+
+    先頭は "すべて"、続いて設定済みの値（昇順）、
+    未設定のレコードがあれば最後に "未設定"。
+    """
+    values = sorted(
+        {record.get(column_name) for record in records
+         if record.get(column_name) is not None}
+    )
+    options = [VALUE_ALL] + values
+    if any(record.get(column_name) is None for record in records):
+        options.append(VALUE_UNSET)
+    return options
+
+
+def filter_indices(records, keyword, floor, month=MONTH_ALL, flags=(),
+                   sync_value=VALUE_ALL, ri_priority=VALUE_ALL):
     """絞り込み条件に合うレコードの番号（全体での位置）一覧を返す。
 
     - month: 表示期間（年月）。"すべて" なら全月分、"未設定" なら
@@ -251,6 +316,11 @@ def filter_indices(records, keyword, floor, month=MONTH_ALL):
       空なら絞らない
     - floor: Floor・Floor2・Floor3 のいずれかが一致する行に絞る。
       "すべて" なら絞らない
+    - flags: フラグ列名の並び（#320）。選んだフラグすべてが
+      オン（True）のレコードだけに絞る（AND条件）
+    - sync_value / ri_priority: 同期変数・RI優先度の値での絞り込み。
+      "すべて" なら絞らず、"未設定" ならその列が未設定のレコード
+      だけ、それ以外はその値と完全一致するレコードだけに絞る
     """
     keyword = (keyword or "").strip()
     result = []
@@ -269,6 +339,12 @@ def filter_indices(records, keyword, floor, month=MONTH_ALL):
             names = [record.get(name) or "" for name in NAME_COLUMNS]
             if not any(keyword in name for name in names):
                 continue
+        if any(not _flag_is_on(record.get(name)) for name in flags):
+            continue
+        if not _matches_value_filter(record.get("同期変数"), sync_value):
+            continue
+        if not _matches_value_filter(record.get("RI優先度"), ri_priority):
+            continue
         result.append(index)
     return result
 
@@ -706,9 +782,29 @@ def main() -> None:
             "フロアで絞り込み", floor_options, key="filter_floor"
         )
 
+    # --- 条件（フラグ・数値）での絞り込み（#320） ---
+    flags = st.multiselect(
+        "条件で絞り込み（選んだ条件すべてに当てはまる人だけ表示）",
+        FILTER_FLAG_COLUMNS,
+        key="filter_flags",
+    )
+    sync_col, ri_col = st.columns(2)
+    with sync_col:
+        sync_value = st.selectbox(
+            "同期変数で絞り込み",
+            value_options(records, "同期変数"),
+            key="filter_sync",
+        )
+    with ri_col:
+        ri_priority = st.selectbox(
+            "RI優先度で絞り込み",
+            value_options(records, "RI優先度"),
+            key="filter_ri_priority",
+        )
+
     # 絞り込み条件（表示期間を含む）が変わっていたら、未反映の編集を
     # 先に取り込む。（条件が変わると表示行と全体の対応がずれるため）
-    sig = (month, keyword, floor)
+    sig = (month, keyword, floor, tuple(flags), sync_value, ri_priority)
     if (
         st.session_state["editor_sig"] is not None
         and sig != st.session_state["editor_sig"]
@@ -765,7 +861,9 @@ def main() -> None:
                 st.success(f"{json_path.name} を読み込み直しました")
 
     # --- 表（データエディタ） ---
-    view_indices = filter_indices(records, keyword, floor, month)
+    view_indices = filter_indices(
+        records, keyword, floor, month, flags, sync_value, ri_priority
+    )
     st.write(
         f"スタッフ数: {len(records)}名"
         f"（表示中: {len(view_indices)}名）"
