@@ -825,6 +825,7 @@ class ConcurrentConstraints(BaseConstraint):
                 "土曜化療の配置可能なスタッフがいないため停止します。\n"
                 + "\n".join(details)
                 + "\n出勤表または希望を確認してください。"
+                + "\n※ ここでいう出勤表は、mode2が読み込んだ月間シフト表のことです。"
             )
 
         for day in range(1, self.days + 1):
