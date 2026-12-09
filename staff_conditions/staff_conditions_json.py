@@ -69,6 +69,16 @@ from pathlib import Path
 
 SCHEMA_VERSION = 2
 
+# スタッフ条件JSONの保存期間（#233）。レコードは年月ごとに増え続ける
+# ため、保存期間を超えた古い月のレコードを起動時に削除する。
+# 既定値は25か月（今月＋過去24か月）。編集アプリで変更でき、設定は
+# JSONの "settings" キー（{"retention_months": か月数}）に保存する。
+DEFAULT_RETENTION_MONTHS = 25
+# 安全側の下限。1月作成では前年12月・前年1月（13か月前まで）の
+# スタッフ条件を参照するため、設定がこれより短くても、13か月前より
+# 新しいレコードは削除しない。
+MIN_RETENTION_MONTHS = 13
+
 # 年月の書式（"2026-12"）。月は 01〜12 の2桁にそろえることで、
 # 文字列のまま並べ替えれば時系列順になる。
 YEAR_MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -210,7 +220,25 @@ def validate_staff_list(staff_list):
         seen_keys[key] = index
 
 
-def save_staff_conditions(path, staff_list):
+def _read_settings(path):
+    """JSONに保存された設定（"settings" キー）を読む。無ければ None。
+
+    設定は保存期間（#233）など、スタッフのレコードとは別の情報。
+    ファイルが無い・壊れている・設定が無い場合は None を返し、
+    呼び出し側で既定値にフォールバックする。
+    """
+    path = Path(path)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    settings = data.get("settings") if isinstance(data, dict) else None
+    return settings if isinstance(settings, dict) else None
+
+
+def save_staff_conditions(path, staff_list, settings=None):
     """スタッフ一覧を検証してから JSON ファイルに保存する。
 
     保存形式は {"version": 版数, "staff": [...]}。
@@ -218,10 +246,18 @@ def save_staff_conditions(path, staff_list):
     しない）ため、テキストエディタで開いて目視確認できる。
     保存先のフォルダが無ければ作成する。
 
+    settings（保存期間などの設定、#233）は、引数で渡された場合は
+    その値を使い、省略された場合は既存ファイルの設定を引き継ぐ
+    （編集アプリの通常保存で設定が消えないようにするため）。
+
     戻り値: 保存したパス（Path）
     """
     validate_staff_list(staff_list)
+    if settings is None:
+        settings = _read_settings(path)
     data = {"version": SCHEMA_VERSION, "staff": staff_list}
+    if settings:
+        data["settings"] = settings
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -229,6 +265,90 @@ def save_staff_conditions(path, staff_list):
         encoding="utf-8",
     )
     return path
+
+
+def load_retention_months(path):
+    """保存期間（か月数）を返す（#233）。
+
+    JSONの settings.retention_months を読み、未設定や不正な値の
+    ときは既定値（DEFAULT_RETENTION_MONTHS）にする。安全側の
+    下限（MIN_RETENTION_MONTHS）より短い設定は下限まで切り上げる。
+    """
+    settings = _read_settings(path) or {}
+    value = settings.get("retention_months")
+    if isinstance(value, bool) or not isinstance(value, int):
+        return DEFAULT_RETENTION_MONTHS
+    return max(value, MIN_RETENTION_MONTHS)
+
+
+def save_retention_months(path, retention_months):
+    """保存期間（か月数）をJSONの設定に保存する（#233）。
+
+    スタッフのレコードはそのまま保持し、settings だけを差し替える。
+    下限より短い値は下限に切り上げて保存する。
+    戻り値: 実際に保存した保存期間（か月数）
+    """
+    retention_months = max(int(retention_months), MIN_RETENTION_MONTHS)
+    staff_list = load_staff_conditions(path)
+    save_staff_conditions(
+        path, staff_list, settings={"retention_months": retention_months}
+    )
+    return retention_months
+
+
+def _month_index(year_month):
+    """年月 "2026-12" を通し月番号（年×12＋月）に変換する。
+
+    書式が不正な場合と None の場合は None を返す。
+    """
+    if not isinstance(year_month, str):
+        return None
+    if not YEAR_MONTH_PATTERN.match(year_month):
+        return None
+    year, month = year_month.split("-")
+    return int(year) * 12 + int(month)
+
+
+def prune_old_staff_records(path, retention_months=None, today=None):
+    """保存期間を超えた古い月のレコードを削除する（#233）。
+
+    保持するのは「今月から数えて保存期間か月分」のレコード。
+    安全のため、次のレコードは保存期間の設定にかかわらず残す:
+    - MIN_RETENTION_MONTHS か月分より新しいレコード（1月作成で
+      必要な前年12月・前年1月の参照を守るため）
+    - 今月・翌月など未来のレコード
+    - 年月が未設定（None）や書式不正のレコード（古さを判定できない）
+
+    retention_months を省略すると、JSONの設定（無ければ既定値）を
+    使う。today はテスト用に「今月」を差し替えるためのもので、
+    省略時は実行日の年月を使う。
+
+    戻り値: 削除した件数を年月ごとにまとめた辞書
+    （{"2024-11": 52, ...} の形。削除が無ければ空の辞書）
+    """
+    path = Path(path)
+    if not path.exists():
+        return {}
+    if retention_months is None:
+        retention_months = load_retention_months(path)
+    effective = max(int(retention_months), MIN_RETENTION_MONTHS)
+    if today is None:
+        today = date.today()
+    current_index = today.year * 12 + today.month
+    cutoff_index = current_index - (effective - 1)
+
+    staff_list = load_staff_conditions(path)
+    kept = []
+    removed = {}
+    for record in staff_list:
+        index = _month_index(record.get("年月"))
+        if index is not None and index < cutoff_index:
+            removed[record["年月"]] = removed.get(record["年月"], 0) + 1
+        else:
+            kept.append(record)
+    if removed:
+        save_staff_conditions(path, kept)
+    return dict(sorted(removed.items()))
 
 
 def _migrate_version1(staff_list):

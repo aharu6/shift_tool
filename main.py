@@ -36,6 +36,7 @@ from staff_conditions.convert_staff_conditions import (
     append_missing_months_from_xlsx,
     create_staff_conditions_json,
 )
+from staff_conditions.staff_conditions_json import prune_old_staff_records
 
 iDir = os.path.abspath(os.path.dirname(__file__))
 
@@ -156,6 +157,7 @@ def _create_staff_conditions_json_at_startup():
     if json_path.exists():
         print(f"スタッフ条件JSONは既存のものを使います: {json_path}")
         _append_missing_staff_conditions_months(json_path)
+        _prune_old_staff_conditions_months(json_path)
         return
     try:
         output_path, source_name, count, created = create_staff_conditions_json()
@@ -193,6 +195,30 @@ def _append_missing_staff_conditions_months(json_path):
         total = sum(count for _, _, count in imported)
         print(
             "スタッフ条件JSONに不足月を追記しました"
+            f"（合計{total}名: " + "、".join(parts) + "）"
+        )
+
+
+def _prune_old_staff_conditions_months(json_path):
+    """保存期間を超えた古い月のレコードを削除する（#233）。
+
+    保存期間はJSONの設定（編集アプリで変更可能、既定25か月、
+    安全側の下限13か月）。削除した月がある場合だけ知らせる。
+    失敗しても処理は続行する。
+    """
+    try:
+        removed = prune_old_staff_records(json_path)
+    except Exception as e:
+        print(f"スタッフ条件の古いレコードの削除に失敗しました（処理は続行します）: {e}")
+        return
+    if removed:
+        parts = [
+            f"{year_month}: {count}名"
+            for year_month, count in removed.items()
+        ]
+        total = sum(removed.values())
+        print(
+            "保存期間を超えた古いスタッフ条件を削除しました"
             f"（合計{total}名: " + "、".join(parts) + "）"
         )
 
