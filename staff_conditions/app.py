@@ -179,11 +179,22 @@ def build_record(cell_values):
 
     行の追加で作られた行は、触っていない列が辞書に含まれないことが
     あるため、不足する列は None（未設定）で埋める。
+
+    ただし bool 列は例外で、未設定なら False にする。追加した行の
+    チェックボックスはすべて未チェックの状態から始まるため、
+    None のままでは「当直が未設定です」のような検証エラーになり、
+    保存するために全てのチェックボックスを一度ずつクリックしなければ
+    ならなくなってしまう。画面上の未チェックは False の意味なので、
+    それに合わせる（2026-12-09 修正）。
     """
-    return {
+    record = {
         name: coerce_cell_value(name, cell_values.get(name))
         for name in COLUMN_NAMES
     }
+    for column in COLUMNS:
+        if column["type"] == "bool" and record[column["name"]] is None:
+            record[column["name"]] = False
+    return record
 
 
 def apply_editor_changes(records, view_indices, changes):
