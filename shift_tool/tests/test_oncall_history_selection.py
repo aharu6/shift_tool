@@ -217,7 +217,9 @@ def test_mode1_passes_previous_year_worked_staff_to_optimizer(tmp_path, monkeypa
         "get_previous_data.default_staff_conditions_json_path",
         lambda: staff_path,
     )
-    _inputs(monkeypatch, "2026", str(month), "10")
+    # 1月作成時は1月1〜3日の扱いの選択（#326）が追加で聞かれるため、
+    # 「2: 現行どおり」の回答を足す
+    _inputs(monkeypatch, "2026", str(month), "10", *(("2",) if month == 1 else ()))
     monkeypatch.setattr(GetPreviousData, "_load_previous_month_shift", lambda *_: None)
     monkeypatch.setattr(GetPreviousData, "_load_previous_month_hope", lambda **_: None)
     monkeypatch.setattr(GetPreviousData, "_cleaning_previous_month_shift", lambda value, *_: value)

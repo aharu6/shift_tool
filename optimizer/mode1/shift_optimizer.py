@@ -329,15 +329,19 @@ class ShiftOptimizer(BaseShiftOptimizer):
 
         attendance = self.previous_december_carryover.get("attendance", {})
         oncall_pairs = self.previous_december_carryover.get("oncall_pairs", {})
-        for day in {day for _, day in attendance}:
-            expected_staff = set(self.staff.index)
-            actual_staff = {
-                staff for staff, assigned_day in attendance if assigned_day == day
-            }
-            if actual_staff != expected_staff:
-                raise ValueError(
-                    f"12月からの確定シフトに1月{day}日の勤務状態が揃っていません"
-                )
+        # 希望表の色方式（#326）の carryover は、黒字で書かれた分だけを
+        # 固定する部分的なものなので、全員分の勤務状態が揃っているかの
+        # 確認は行わない（書かれていない分は通常どおり計算で決める）
+        if not self.previous_december_carryover.get("partial"):
+            for day in {day for _, day in attendance}:
+                expected_staff = set(self.staff.index)
+                actual_staff = {
+                    staff for staff, assigned_day in attendance if assigned_day == day
+                }
+                if actual_staff != expected_staff:
+                    raise ValueError(
+                        f"12月からの確定シフトに1月{day}日の勤務状態が揃っていません"
+                    )
         if not set(oncall_pairs).issubset({1, 2, 3}):
             raise ValueError("12月からの確定シフトに対象外の日付の当直ペアがあります")
 

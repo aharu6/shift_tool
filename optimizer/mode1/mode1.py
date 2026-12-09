@@ -28,6 +28,59 @@ class Mode1Optimizer:
             raise ValueError("指定休日数は0以上の0.5日単位で入力してください")
         return float(days)
         
+    @staticmethod
+    def _choose_january_carryover(hope_list_pass, staff_names, hope_list,
+                                  hope_list_for_output, csv_carryover):
+        """1月作成時、1月1〜3日の扱いをユーザーに選んでもらう（#326）。
+
+        1月希望表の1月1〜3日には、12月で決定済みの内容（黒字の転記）と
+        本人の希望（赤字）が混在している。どちらで処理するかを
+        コマンドラインで選択させる:
+
+        - 1: 希望表の色で区別する。黒字は12月の決定として固定し
+          （希望としての判定はしない）、赤字は本人の希望として扱う。
+          12月結果CSVの引き継ぎより希望表を正とする
+        - 2: 現行どおり。引数で渡された csv_carryover（12月結果CSVの
+          読み込み結果）をそのまま使う
+
+        戻り値は、最適化に渡す carryover（色方式の辞書、csv_carryover、
+        または None）。色方式を選んだ場合は、黒字セルを希望リスト
+        （計算用・出力用とも）から中立化（「なし」）してから返す。
+        """
+        print("\n1月1〜3日の扱いを選んでください:")
+        print("  1: 希望表の色で区別する（黒字=12月の決定として固定、赤字=希望）")
+        print("  2: 現行どおり（12月結果CSVがあれば引き継ぎ、なければ引き継ぎなし）")
+        choice = input("番号を入力してください [1/2]: ").strip()
+        if choice != "1":
+            if choice != "2":
+                print("1/2以外が入力されたため、現行どおり処理します")
+            return csv_carryover
+
+        built, black_cells = GetPreviousData._build_hope_color_carryover(
+            hope_list_pass, staff_names
+        )
+        if built is None:
+            print("希望表の1月1〜3日に黒字の記入がなかったため、現行どおり処理します")
+            return csv_carryover
+
+        # 黒字セルは決定済みの転記なので、希望リスト側では希望として
+        # 扱わないよう中立化する（固定は carryover 側で行う）
+        for frame in (hope_list, hope_list_for_output):
+            for name, day in black_cells:
+                if name not in frame.index:
+                    continue
+                column = next(
+                    (c for c in frame.columns if str(c).strip() == str(day)),
+                    None,
+                )
+                if column is not None:
+                    frame.loc[name, column] = "なし"
+        print(
+            f"希望表の黒字 {len(black_cells)} 件を12月の決定として固定します"
+            "（赤字は希望として扱います）"
+        )
+        return built
+
     def mode1_initial_shift():
         print("初回の当直・出勤有無を決めるモードが選択されました。")
         print("シフト作成を開始します。対象年と対象月はこれから入力してください。入力は半角でお願いします。\n"
@@ -208,8 +261,19 @@ class Mode1Optimizer:
             name_column="Name",
             allow_index_fallback=True,
         ).replace(pd.NA, "なし")
-        
-        
+
+        # 1月作成時は、1月1〜3日の扱い（希望表の色方式か現行どおりか）を
+        # ユーザーに選んでもらう（#326）。色方式では黒字セルが希望リスト
+        # から中立化されるため、最適化の構築より前に行う
+        if month == 1:
+            previous_december_carryover = Mode1Optimizer._choose_january_carryover(
+                hope_list_pass,
+                list(staff_list_df.index),
+                hope_list,
+                hope_list_for_output,
+                previous_december_carryover,
+            )
+
         ##休み希望・制約条件を組み込んだshift_requests_専属、shift_requests_兼務　,shift＿requests_当直を作成
         """
         ========================================

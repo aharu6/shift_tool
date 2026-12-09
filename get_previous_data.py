@@ -649,6 +649,148 @@ class GetPreviousData:
             assignments["oncall_pairs"][day_number] = pair
         return assignments if assignments["attendance"] or assignments["oncall_pairs"] else None
 
+    @staticmethod
+    def _is_red_font(cell):
+        """セルのフォント色が赤かどうかを返す（#326）。
+
+        赤字は RGB の下6桁が FF0000 のものとする。テーマ色（自動＝黒）や
+        色なしは黒字として扱う。openpyxl ではテーマ色の rgb を読むと
+        値が文字列にならないことがあるため、例外は黒字扱いに倒す。
+        """
+        try:
+            color = cell.font.color if cell.font else None
+            rgb = getattr(color, "rgb", None)
+        except Exception:
+            return False
+        return isinstance(rgb, str) and rgb.upper().endswith("FF0000")
+
+    @staticmethod
+    def _read_hope_font_colors(path, days=(1, 2, 3)):
+        """希望表ファイルの記入とフォント色を読む（#326）。
+
+        戻り値: {(スタッフ名, 日): (記号, 赤字かどうか)}
+        対象は days の列だけで、空欄のセルは含めない。
+
+        読み方の前提は希望リスト本体（mode1 の pandas 読み込み）と同じ:
+        1行目が見出し行、2行目は読み飛ばし、3行目からスタッフの行で、
+        名前はB列、日はC列から順に並んでいる。名前は本体の読み込みと
+        同じ正規化（(◎のみ) の除去まで）を済ませた形で返す。
+        """
+        import openpyxl
+
+        workbook = openpyxl.load_workbook(path)
+        sheet = workbook.active
+        result = {}
+        for row in range(3, sheet.max_row + 1):
+            raw_name = sheet.cell(row=row, column=2).value
+            if raw_name is None or not str(raw_name).strip():
+                continue
+            name = (
+                normalize_staff_name(raw_name)
+                .removesuffix("(◎のみ)")
+                .strip()
+            )
+            if not name:
+                continue
+            for day in days:
+                cell = sheet.cell(row=row, column=2 + day)
+                if cell.value is None or not str(cell.value).strip():
+                    continue
+                result[(name, day)] = (
+                    str(cell.value).strip(),
+                    GetPreviousData._is_red_font(cell),
+                )
+        return result
+
+    @staticmethod
+    def _build_hope_color_carryover(path, staff_names):
+        """希望表の黒字セル（1月1〜3日）から固定データを組み立てる（#326）。
+
+        1月作成時、希望表の1月1〜3日の黒字は「12月で決定済みのシフト」の
+        転記なので、希望としてではなく決定内容として固定する。赤字は
+        本人の希望なので、この関数では扱わない（希望リストに残る）。
+
+        戻り値は (carryover, black_cells) の組:
+        - carryover: _load_december_carryover と同じ形式の辞書。
+          ただし黒字で書かれた分だけを固定する部分的なものなので、
+          "partial": True を付けている。黒字セルが無ければ None。
+        - black_cells: {(スタッフ名, 日)}。呼び出し側は希望リストの
+          該当セルを希望として扱わないよう中立化するために使う。
+
+        黒字の記号の解釈:
+        - ◎（当直）: 出勤＋当直として固定する。同じ日の当直は2名で
+          ペアになる前提で、2名ちょうどでなければエラーにする
+        - ○（当直明け）・休み系の記号（指・有・夏など）: 非出勤で固定
+        - 出・半日記号（AM出PM指など）: 記号どおりの時間帯で固定
+        - 空欄・なし・×（当直不可の注記）: 決定内容ではないので固定しない
+        - 上記以外の記号: 解釈できないためエラーにする
+        """
+        entries = GetPreviousData._read_hope_font_colors(path)
+        black = {
+            key: value for key, value in entries.items() if not value[1]
+        }
+        if not black:
+            return None, set()
+
+        staff_set = set(staff_names)
+        attendance = {}
+        period_attendance = {}
+        period_marks = {}
+        oncall_by_day = {}
+        off_marks = {
+            "休", "休み", "指", "指定休", "有", "夏", "慶", "育", "産",
+            "特", "研", "研修", "学", "学会",
+        }
+        for (name, day), (mark, _is_red) in sorted(black.items()):
+            if name not in staff_set:
+                raise ValueError(
+                    f"希望表のスタッフが現在のスタッフ一覧にありません: {name}"
+                )
+            if mark in {"なし", "×", "当×", "当直不可"}:
+                continue
+            half = parse_half_day(mark)
+            if half is not None:
+                periods = (bool(half[0]["AM"]), bool(half[0]["PM"]))
+                period_attendance[(name, day)] = periods
+                attendance[(name, day)] = any(periods)
+                period_marks[(name, day)] = mark
+                if is_oncall_mark(mark):
+                    oncall_by_day.setdefault(day, []).append(name)
+                continue
+            if is_oncall_mark(mark):
+                attendance[(name, day)] = True
+                oncall_by_day.setdefault(day, []).append(name)
+            elif mark in {"出", "出勤", "1"}:
+                attendance[(name, day)] = True
+            elif mark == "○" or mark in off_marks:
+                attendance[(name, day)] = False
+            else:
+                raise ValueError(
+                    f"希望表の黒字セルの記号を解釈できません: {name} {day}日 「{mark}」"
+                )
+
+        oncall_pairs = {}
+        for day, names in sorted(oncall_by_day.items()):
+            if len(names) != 2:
+                raise ValueError(
+                    f"1月{day}日の黒字の当直が2名になっていません: {sorted(names)}"
+                )
+            oncall_pairs[day] = tuple(sorted(names))
+
+        if not attendance and not oncall_pairs:
+            return None, set()
+        carryover = {
+            "attendance": attendance,
+            "oncall_pairs": oncall_pairs,
+            "partial": True,
+            "source": "hope_colors",
+        }
+        if period_attendance:
+            carryover["period_attendance"] = period_attendance
+            carryover["period_marks"] = period_marks
+        black_cells = set(black.keys())
+        return carryover, black_cells
+
     def _load_previous_year_end_shift(year, month):
         """前年の同月の年末年始シフトExcelを読み込む。"""
         if month not in (12, 1):
