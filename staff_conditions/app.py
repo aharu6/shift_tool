@@ -612,8 +612,8 @@ def main() -> None:
         4. 表示した行と全体の行の対応をセッションに覚えておき、
            次回の反映で使う
     """
-    st.set_page_config(page_title="スタッフ条件エディタ", layout="wide")
-    st.title("スタッフ条件エディタ")
+    st.set_page_config(page_title="スタッフ条件編集アプリ", layout="wide")
+    st.title("スタッフ条件編集アプリ")
 
     _init_session()
     if st.session_state["load_error"]:
