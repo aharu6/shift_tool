@@ -68,13 +68,18 @@ def test_coerce_int_rejects_fraction():
 
 
 def test_build_record_fills_missing_columns_with_none():
-    """追加行は触っていない列が欠けるため、None で埋めて列をそろえる。"""
+    """追加行は触っていない列が欠けるため、None で埋めて列をそろえる。
+
+    ただし bool 列は未チェック＝False として扱う（2026-12-09 修正）。
+    """
     record = build_record({"Name": "高橋　五郎", "当直": True, "同期変数": 7.0})
     assert list(record.keys()) == COLUMN_NAMES
     assert record["Name"] == "高橋　五郎"
     assert record["当直"] is True
     assert record["同期変数"] == 7
     assert record["表示名"] is None
+    assert record["休職"] is False
+    assert record["主任以上"] is False
 
 
 # ---------- apply_editor_changes（編集内容の反映） ----------
