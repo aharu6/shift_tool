@@ -310,18 +310,18 @@ def _records(*months):
     ]
 
 
-def test_next_month_not_created_before_12th():
-    """11日までは翌月分を作成しない。"""
+def test_next_month_not_created_before_10th():
+    """9日までは翌月分を作成しない。"""
     records = _records("2026-12")
-    result, created = ensure_next_month_records(records, date(2026, 12, 11))
+    result, created = ensure_next_month_records(records, date(2026, 12, 9))
     assert created is None
     assert result == records
 
 
-def test_next_month_created_on_12th_from_current_month():
-    """12日以降は今月分をコピーして翌月分を作る。"""
+def test_next_month_created_on_10th_from_current_month():
+    """10日以降は今月分をコピーして翌月分を作る。"""
     records = _records("2026-12", "2026-12")
-    result, created = ensure_next_month_records(records, date(2026, 12, 12))
+    result, created = ensure_next_month_records(records, date(2026, 12, 10))
     assert created == {
         "source": "2026-12", "created": "2027-01", "count": 2,
         "sync_increment": 0,
