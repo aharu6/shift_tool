@@ -732,15 +732,48 @@ class WorkConstraints(BaseConstraint):
                 if outpatient_floor in self.eligible_sections.get(staff, []):
                     self.model.Add(work_var == 1)
     
+    def _get_carryover_fixed_attendance(self):
+        """12月からの引き継ぎで固定された勤務の辞書を返す（#326）。
+
+        戻り値: {(スタッフ, 日): 出勤かどうか}
+        引き継ぎ（結果CSV・希望表の色方式のどちらでも）がない場合は
+        空の辞書を返す。固定された（スタッフ, 日）は「決定済み」として
+        扱い、通常のルール（前年の年末年始ルール、出勤人数の目標）
+        より決定内容を優先するために使う。
+        """
+        optimizer = getattr(self, "optimizer", None)
+        carryover = (
+            getattr(optimizer, "previous_december_carryover", None) or {}
+        )
+        return carryover.get("attendance", {}) or {}
+
+    def _is_carryover_fixed_day(self, day):
+        """指定した日が、引き継ぎで固定された日かどうかを返す（#326）。
+
+        引き継ぎで1名でも勤務が固定されている日は、その日全体が
+        12月の決定に含まれる日として扱う。
+        """
+        return any(
+            fixed_day == day
+            for _, fixed_day in self._get_carryover_fixed_attendance()
+        )
+
     #前年の年末年始出勤者が同一日に出勤可能者に含まれない様にする
     def _is_year_end_or_new_year(self,last_first_day,staff,work_var,has_work_request,forced_work_hopes):
         """
         前年の年末年始該当びに出勤であったかどうかを判定、
         - 対象スタッフであれば、candidates_by_staffから除外する
         - 当日出勤希望があれば本制約の対象外とする
-        
+        - 12月からの引き継ぎで固定された日は決定済みのため対象外とする
+          （#326。前年の年末年始ルールより決定内容を優先する。
+          当直ペアリングの免除と同じ考え方）
+
         """
         if self._hope_matches(has_work_request, forced_work_hopes):
+            return
+        # 引き継ぎで固定された（スタッフ, 日）は決定済みなので、
+        # 前年の年末年始ルールで休みに固定しない
+        if (staff, last_first_day) in self._get_carryover_fixed_attendance():
             return
         target_date = self._get_date(last_first_day)
         previous_year_worked = False
@@ -985,7 +1018,12 @@ class WorkConstraints(BaseConstraint):
             for period, candidates in period_candidates.items():
                 count = sum(candidates)
                 if is_sunday_or_holiday:
-                    self.model.Add(count == target)
+                    # 引き継ぎで固定された日は決定済みのため、
+                    # 出勤人数の目標（人数一致）は適用しない（#326）。
+                    # 休業日など、決定内容が通常の祝日目標と合わない
+                    # 場合に、決定を再現できなくなるため
+                    if not self._is_carryover_fixed_day(day):
+                        self.model.Add(count == target)
                     continue
                 upper_bound = max(target, len(candidates_by_staff))
                 shortage = self.model.NewIntVar(
