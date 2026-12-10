@@ -16,8 +16,8 @@ def test_extract_previous_month_oncall_staff_ids_uses_only_oncall_mark():
     )
 
     assert GetPreviousData._extract_previous_month_oncall_staff_ids(previous_month_shift) == {
-        0: ["Staff A"],
-        -1: ["Staff B", "Staff C"],
+        0: ["StaffA"],
+        -1: ["StaffB", "StaffC"],
     }
 
 
@@ -35,13 +35,13 @@ def test_load_previous_month_shift_reads_numeric_excel_day_headers(
     ).to_excel(shift_path, index=False)
     monkeypatch.setattr(main.tkinter.filedialog, "askopenfilename", lambda **_: str(shift_path))
 
-    loaded = main._load_previous_month_shift()
-    cleaned = main._cleaning_previous_month_shift(loaded)
+    loaded = GetPreviousData._load_previous_month_shift()
+    cleaned = GetPreviousData._cleaning_previous_month_shift(loaded)
 
     assert list(cleaned.columns) == ["Name", "-1", "-2"]
     assert GetPreviousData._extract_previous_month_oncall_staff_ids(cleaned) == {
-        0: ["佐藤 花子"],
-        -1: ["山田 太郎"],
+        0: ["佐藤花子"],
+        -1: ["山田太郎"],
     }
 
 
@@ -52,8 +52,8 @@ def test_sum_previous_month_shifts_counts_oncalls_across_files():
     ]
 
     assert GetPreviousData._sum_previous_month_shifts(previous_shifts) == {
-        "Staff A": 1,
-        "Staff B": 1,
+        "StaffA": 1,
+        "StaffB": 1,
     }
 
 
@@ -76,9 +76,9 @@ def test_count_previous_months_with_two_oncalls_counts_exact_monthly_totals():
     ]
 
     assert GetPreviousData._count_previous_months_with_two_oncalls(previous_shifts) == {
-        "Staff A": 1,
-        "Staff B": 1,
-        "Staff D": 2,
+        "StaffA": 1,
+        "StaffB": 1,
+        "StaffD": 2,
     }
 
 

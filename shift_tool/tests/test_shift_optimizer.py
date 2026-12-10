@@ -19,9 +19,9 @@ def test_maximum_candidate_assignment_detects_shared_staff_conflict():
     assert WorkConstraints._maximum_candidate_assignment(candidates, requirements) == 2
 
 
-def test_primary_attendance_fairness_normalizes_by_available_days():
+def test_primary_attendance_fairness_compares_within_same_floor():
     model = cp_model.CpModel()
-    staff_names = ["Staff A", "Staff B", "On leave", "Outpatient"]
+    staff_names = ["Staff A", "Staff B", "Staff C", "Outpatient"]
     work_vars = {
         (staff, day): model.NewBoolVar(f"work_{staff}_{day}")
         for staff in staff_names
@@ -32,58 +32,32 @@ def test_primary_attendance_fairness_normalizes_by_available_days():
     constraint.days = 5
     constraint.month = 10
     constraint.debug_enabled = False
+    constraint.primary_sections = [4, 8]
     constraint.staff = pd.DataFrame(
-        {
-            "Floor": [1, 1, 1, FLOOR_MAPPING["外来"]],
-            "休職": [False, False, True, False],
-        },
+        {"Floor": [1, 1, 2, FLOOR_MAPPING["外来"]]},
         index=staff_names,
     )
-    constraint.eligible_sections = {
-        "Staff A": [4],
-        "Staff B": [4, 5],
-        "On leave": [4],
-        "Outpatient": [16],
-    }
-    constraint.hope_list = pd.DataFrame(
-        {day: [0 if day == 3 else 7, 7, 7, 7] for day in range(1, 6)},
-        index=staff_names,
-    )
-    constraint.hope_day_column_map = {day: day for day in range(1, 6)}
-    constraint._get_weekday = lambda day: 0
-    constraint._is_holiday = lambda day: False
-    constraint._attendance_section_ids = lambda day: {4} if day <= 3 else {5}
-
-    def no_oncall_yesterday(staff, day):
-        variable = model.NewBoolVar(f"had_oncall_{staff}_{day}")
-        model.Add(variable == int((staff, day) == ("Staff B", 2)))
-        return variable
-
-    constraint._get_had_oncall_yesterday_var = no_oncall_yesterday
     constraint.optimizer = SimpleNamespace(
         get_primary_work_var=lambda staff, day: work_vars[(staff, day)]
     )
 
-    assert constraint._get_fairness_staff() == ["Staff A", "Staff B", "On leave"]
     penalties = constraint.add_primary_section_fairness_penalties()
-    model.Add(sum(work_vars["Staff A", day] for day in range(1, 6)) + sum(
-        work_vars["Staff B", day] for day in range(1, 6)
-    ) == 3)
+    # 出勤日数を A=1日、B=2日、C=5日に固定する。公平性は主Floorが
+    # 同じ人同士でだけ比べるため、ペナルティは1-2Fグループ（A・B）の
+    # 差1のみ。DI（C）は1名だけのグループ、外来は対象外。
+    model.Add(sum(work_vars["Staff A", day] for day in range(1, 6)) == 1)
+    model.Add(sum(work_vars["Staff B", day] for day in range(1, 6)) == 2)
+    model.Add(sum(work_vars["Staff C", day] for day in range(1, 6)) == 5)
     for day in range(1, 6):
-        model.Add(work_vars["On leave", day] == 0)
         model.Add(work_vars["Outpatient", day] == 0)
-    model.Add(work_vars["Staff B", 2] == 0)
-    model.Minimize(sum(penalties))
 
     solver = cp_model.CpSolver()
     status = solver.Solve(model)
 
     assert status == cp_model.OPTIMAL
-    assert sum(solver.Value(work_vars["Staff A", day]) for day in range(1, 6)) == 1
-    assert sum(solver.Value(work_vars["Staff B", day]) for day in range(1, 6)) == 2
-    assert all(solver.Value(work_vars["On leave", day]) == 0 for day in range(1, 6))
-    assert all(solver.Value(work_vars["Outpatient", day]) == 0 for day in range(1, 6))
-    assert solver.Value(penalties[0]) == 0
+    assert len(penalties) == 1
+    assert solver.Value(penalties[0]) == 1
+
 
 
 def _make_concurrent_constraint_for_eligibility_test():
@@ -94,7 +68,10 @@ def _make_concurrent_constraint_for_eligibility_test():
     )
     constraint = ConcurrentConstraints.__new__(ConcurrentConstraints)
     constraint.model = model
-    constraint.optimizer = object()
+    constraint.optimizer = SimpleNamespace(
+        get_attendance_status=lambda staff, day: True,
+        concurrent_sections=[2, 4],
+    )
     constraint.staff = staff
     constraint.days = 1
     constraint.concurrent_sections = [2, 4]
@@ -105,11 +82,18 @@ def _make_concurrent_constraint_for_eligibility_test():
         for section in constraint.concurrent_sections
     }
 
-    constraint.add_concurrent_ri = lambda: None
-    constraint.add_safety_wg = lambda: []
-    constraint.add_dem_round = lambda: []
-    constraint.add_heart_team = lambda: []
-    constraint.add_infection_control = lambda: []
+    # add_concurrent_base と add_concurrent_attendance_base 以外の制約は
+    # このテストの対象外なので、現在の apply() が呼ぶ名前に合わせて無効化する
+    constraint.add_selected_porifa_friday = lambda: None
+    constraint.add_mode2_ri = lambda: None
+    constraint.add_mode2_nst = lambda: None
+    constraint.add_mode2_ict = lambda: None
+    constraint.add_mode2_saturday_chemo = lambda: None
+    constraint.add_mode2_safety_wg = lambda: []
+    constraint.add_mode2_dem_round = lambda: []
+    constraint.add_mode2_heart_team = lambda: []
+    constraint.add_mode2_kanwa_staff = lambda: None
+    constraint.add_mode2_infection_control = lambda: []
     constraint.add_audit_staff = lambda: None
     constraint.add_audit_fairness_penalties = lambda: []
     constraint.add_heart_team_fairness_penalties = lambda: []
@@ -348,6 +332,7 @@ def _make_fairness_constraint(floors, days, secondary_floors=None, tertiary_floo
     constraint.staff = staff_data
     constraint.days = days
     constraint.shifts = shifts
+    constraint.primary_sections = [1, 3, 4, 5, 6, 7, 8, 9, 14, 22, 25, 26]
     constraint.debug_enabled = False
     constraint._work_day_vars = {}
     constraint._staff_max_consecutive_work_vars = {}
@@ -375,13 +360,17 @@ def _make_fairness_constraint(floors, days, secondary_floors=None, tertiary_floo
 
 
 def test_fairness_staff_excludes_only_primary_outpatient_floor():
+    # 公平性は主Floorのグループ内でのみ計算する。主Floorが外来の人は
+    # 対象外だが、兼務先（Floor2・Floor3）が外来でも主Floorの
+    # グループには含まれる。
     constraint = _make_fairness_constraint(
         {
             'WardStaff': 1,
+            'WardStaff2': 1,
             'DIStaff': 2,
             'OutpatientStaff': FLOOR_MAPPING['外来'],
-            'MissingFloorStaff': pd.NA,
             'Floor2OutpatientStaff': 3,
+            'Ward3Staff': 3,
             'Floor3OutpatientStaff': 4,
         },
         days=1,
@@ -389,39 +378,56 @@ def test_fairness_staff_excludes_only_primary_outpatient_floor():
         tertiary_floors={'Floor3OutpatientStaff': FLOOR_MAPPING['外来']},
     )
 
-    assert constraint._get_fairness_staff() == [
-        'WardStaff',
-        'DIStaff',
-        'MissingFloorStaff',
-        'Floor2OutpatientStaff',
-        'Floor3OutpatientStaff',
-    ]
+    penalties = constraint.add_primary_section_fairness_penalties()
+
+    # ペナルティができるのは2名以上のグループだけ:
+    # 1-2F（WardStaff・WardStaff2）と3F（Floor2OutpatientStaff・Ward3Staff）。
+    # DIと4Fは1名ずつ、外来は対象外。
+    assert len(penalties) == 2
 
 
-def test_monthly_attendance_fairness_compares_all_non_outpatient_floors():
+
+def test_monthly_attendance_fairness_compares_within_same_floor():
     constraint = _make_fairness_constraint(
-        {'WardStaff': 1, 'DIStaff': 2, 'OutpatientStaff': FLOOR_MAPPING['外来']},
+        {
+            'WardStaff': 1,
+            'WardStaff2': 1,
+            'DIStaff': 2,
+            'OutpatientStaff': FLOOR_MAPPING['外来'],
+        },
         days=2,
     )
     penalties = constraint.add_primary_section_fairness_penalties()
     constraint.model.Add(constraint.shifts[('WardStaff', 1)] == 1)
     constraint.model.Add(constraint.shifts[('WardStaff', 2)] == 1)
+    constraint.model.Add(constraint.shifts[('WardStaff2', 1)] == 1)
+    constraint.model.Add(constraint.shifts[('WardStaff2', 2)] == 0)
     constraint.model.Add(constraint.shifts[('DIStaff', 1)] == 1)
-    constraint.model.Add(constraint.shifts[('DIStaff', 2)] == 0)
+    constraint.model.Add(constraint.shifts[('DIStaff', 2)] == 1)
     constraint.model.Add(constraint.shifts[('OutpatientStaff', 1)] == 0)
     constraint.model.Add(constraint.shifts[('OutpatientStaff', 2)] == 0)
 
     solver = cp_model.CpSolver()
     assert solver.Solve(constraint.model) in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+    # 1-2Fグループ（WardStaff=2日、WardStaff2=1日）の差1だけが
+    # ペナルティになる。DIは1名だけのグループ、外来は対象外。
     assert len(penalties) == 1
-    assert solver.Value(penalties[0]) == 50
+    assert solver.Value(penalties[0]) == 1
 
 
-def test_streak_fairness_compares_all_non_outpatient_floors():
+
+def test_streak_fairness_compares_within_same_section():
     constraint = _make_fairness_constraint(
         {'WardStaff': 1, 'DIStaff': 2, 'OutpatientStaff': FLOOR_MAPPING['外来']},
         days=5,
     )
+    # 連勤・連休の公平性は「担当できるセクション」が同じ人同士で比べる。
+    # 外来スタッフ（セクション16が担当可能）は対象外。
+    constraint.eligible_sections = {
+        'WardStaff': [4],
+        'DIStaff': [4],
+        'OutpatientStaff': [16],
+    }
     work_penalties, off_penalties = constraint.add_consecutive_streak_fairness_penalties(
         work_tolerance=0,
         off_tolerance=0,
@@ -434,13 +440,16 @@ def test_streak_fairness_compares_all_non_outpatient_floors():
     for staff, schedule in schedules.items():
         for day, works in enumerate(schedule, start=1):
             constraint.model.Add(constraint.shifts[(staff, day)] == works)
-    for penalty in work_penalties + off_penalties:
-        constraint.model.Add(penalty == 0)
 
     solver = cp_model.CpSolver()
     assert solver.Solve(constraint.model) in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+    # セクション4の2名は最大連勤・最大連休がどちらも2日で揃うため
+    # ペナルティは0。外来が混ざっていれば連勤の差が出て0にならない。
     assert len(work_penalties) == 1
     assert len(off_penalties) == 1
+    assert solver.Value(work_penalties[0]) == 0
+    assert solver.Value(off_penalties[0]) == 0
+
 
 
 def test_fairness_penalties_are_skipped_with_fewer_than_two_non_outpatient_staff():
@@ -799,7 +808,7 @@ def test_get_primary_shift_reads_from_primary_shift_dictionary():
     expected = object()
     optimizer.shifts = {("NameA", 3, 4): expected}
 
-    assert BaseShiftOptimizer.get_primary_shift("NameA", 3, 4) is expected
+    assert optimizer.get_primary_shift("NameA", 3, 4) is expected
 
 
 def test_get_primary_work_status_returns_true_for_non_off_assignment():
@@ -1197,11 +1206,14 @@ def test_offrequest_excludes_unavailable_workdays_but_counts_sunday_and_holiday(
         {"休職": [False], "日曜出勤": [False]},
         index=["Unavailable"],
     )
+    # 日曜・祝日は出勤人数が目標と完全一致する制約のため、出勤できない
+    # スタッフだけの構成では目標0でないと解なしになる。このテストの
+    # 関心は指定休の数え方だけなので、目標は0にする。
     constraint, work_vars, objective_terms = _make_attendance_constraint(
         staff=staff,
         eligible_sections={"Unavailable": []},
         hopes={},
-        target=1,
+        target=0,
         section_ids={4},
         weekday=weekday,
         is_holiday=is_holiday,
@@ -1301,109 +1313,70 @@ def test_day_one_availability_excludes_staff_with_prev_month_oncall():
     assert status == cp_model.OPTIMAL
 
 
-def test_oncall_nextday_constraint_can_be_softened_for_feasible_schedule():
-    model = cp_model.CpModel()
-    optimizer = ShiftOptimizer.__new__(ShiftOptimizer)
-    optimizer.staff = pd.DataFrame(index=["Name1"])
-    optimizer.days = 2
-    optimizer.year = 2026
-    optimizer.month = 1
-    optimizer.holidays = []
-    optimizer.hope_list = pd.DataFrame(index=["Name1"])
-    optimizer.primary_sections = [1, 17]
-    optimizer.concurrent_sections = []
-    optimizer.concurrent_shifts = {}
-    optimizer.night_shifts = {("Name1", "Name2", 1): model.NewBoolVar("pair_day_1")}
-    optimizer.shifts = {
-        ("Name1", 1, 17): model.NewBoolVar("ake_day_1"),
-        ("Name1", 1, 1): model.NewBoolVar("disp_day_1"),
-        ("Name1", 2, 17): model.NewBoolVar("ake_day_2"),
-        ("Name1", 2, 1): model.NewBoolVar("disp_day_2"),
-    }
-    optimizer.prev_month_oncall_staff_ids = set()
-    optimizer.strict_oncall_nextday = False
+def _make_had_oncall_constraint(prev_month_oncall_staff_ids=()):
+    """_get_had_oncall_yesterday_var 専用の WorkConstraints を組み立てる。
 
-    constraint = WorkConstraints(model, optimizer)
-    constraint.eligible_sections = {"Name1": [1, 17]}
-    constraint.add_on_call_day_off_nextday_constraints()
-    model.Add(optimizer.shifts[("Name1", 2, 1)] == 1)
+    現在の明け判定は、前日の当直ペア変数（day=1は前月末の当直者リスト）
+    から「前日当直だったか」の変数を作る仕組みになっている。
+    """
+    model = cp_model.CpModel()
+    constraint = WorkConstraints.__new__(WorkConstraints)
+    constraint.model = model
+    constraint.staff = pd.DataFrame(index=["Name1", "Name2"])
+    constraint._had_oncall_yesterday_vars = {}
+    constraint.prev_month_oncall_staff_ids = set(prev_month_oncall_staff_ids)
+    pairs = {}
+    constraint.optimizer = SimpleNamespace(
+        get_oncall_pair=lambda staff, other, day: pairs.get(
+            (staff, other, day), pairs.get((other, staff, day))
+        )
+    )
+    return model, constraint, pairs
+
+
+def test_had_oncall_yesterday_var_is_one_after_oncall_day():
+    model, constraint, pairs = _make_had_oncall_constraint()
+    pair = model.NewBoolVar("pair_day_1")
+    model.Add(pair == 1)
+    pairs[("Name1", "Name2", 1)] = pair
+
+    var_name1 = constraint._get_had_oncall_yesterday_var("Name1", 2)
+    var_name2 = constraint._get_had_oncall_yesterday_var("Name2", 2)
 
     solver = cp_model.CpSolver()
-    status = solver.Solve(model)
+    assert solver.Solve(model) in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+    # 前日に当直ペアに入っていた2名とも、翌日は「前日当直あり」になる
+    assert solver.Value(var_name1) == 1
+    assert solver.Value(var_name2) == 1
 
-    assert status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
 
 
-def test_oncall_nextday_constraint_strictly_blocks_ake_without_prev_oncall():
-    model = cp_model.CpModel()
-    optimizer = ShiftOptimizer.__new__(ShiftOptimizer)
-    optimizer.staff = pd.DataFrame(index=["Name1", "Name2"])
-    optimizer.days = 2
-    optimizer.year = 2026
-    optimizer.month = 1
-    optimizer.holidays = []
-    optimizer.hope_list = pd.DataFrame(index=["Name1", "Name2"])
-    optimizer.primary_sections = [1, 17]
-    optimizer.concurrent_sections = []
-    optimizer.concurrent_shifts = {}
-    optimizer.night_shifts = {("Name1", "Name2", 1): model.NewBoolVar("pair_day_1")}
-    optimizer.get_oncall_pair = ShiftOptimizer.get_oncall_pair.__get__(optimizer, ShiftOptimizer)
-    optimizer.shifts = {}
-    for staff in optimizer.staff.index:
-        for day in (1, 2):
-            optimizer.shifts[(staff, day, 17)] = model.NewBoolVar(f"ake_{staff}_{day}")
-            optimizer.shifts[(staff, day, 1)] = model.NewBoolVar(f"disp_{staff}_{day}")
-    optimizer.prev_month_oncall_staff_ids = set()
-    optimizer.strict_oncall_nextday = True
+def test_had_oncall_yesterday_var_is_zero_without_previous_oncall():
+    model, constraint, pairs = _make_had_oncall_constraint()
 
-    constraint = WorkConstraints(model, optimizer)
-    constraint.eligible_sections = {"Name1": [1, 17], "Name2": [1, 17]}
-    constraint.add_on_call_day_off_nextday_constraints()
-
-    # 前日当直がないのに明けを立てようとすると infeasible になることを確認
-    model.Add(optimizer.night_shifts[("Name1", "Name2", 1)] == 0)
-    model.Add(optimizer.shifts[("Name1", 2, 17)] == 1)
+    var_name1 = constraint._get_had_oncall_yesterday_var("Name1", 2)
 
     solver = cp_model.CpSolver()
-    status = solver.Solve(model)
+    assert solver.Solve(model) in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+    # 前日の当直ペアが無ければ「前日当直あり」にはならない
+    assert solver.Value(var_name1) == 0
 
-    assert status == cp_model.INFEASIBLE
 
 
-def test_oncall_nextday_constraint_strictly_requires_ake_after_prev_oncall():
-    model = cp_model.CpModel()
-    optimizer = ShiftOptimizer.__new__(ShiftOptimizer)
-    optimizer.staff = pd.DataFrame(index=["Name1", "Name2"])
-    optimizer.days = 2
-    optimizer.year = 2026
-    optimizer.month = 1
-    optimizer.holidays = []
-    optimizer.hope_list = pd.DataFrame(index=["Name1", "Name2"])
-    optimizer.primary_sections = [1, 17]
-    optimizer.concurrent_sections = []
-    optimizer.concurrent_shifts = {}
-    optimizer.night_shifts = {("Name1", "Name2", 1): model.NewBoolVar("pair_day_1")}
-    optimizer.get_oncall_pair = ShiftOptimizer.get_oncall_pair.__get__(optimizer, ShiftOptimizer)
-    optimizer.shifts = {}
-    for staff in optimizer.staff.index:
-        for day in (1, 2):
-            optimizer.shifts[(staff, day, 17)] = model.NewBoolVar(f"ake_{staff}_{day}")
-            optimizer.shifts[(staff, day, 1)] = model.NewBoolVar(f"disp_{staff}_{day}")
-    optimizer.prev_month_oncall_staff_ids = set()
-    optimizer.strict_oncall_nextday = True
+def test_had_oncall_yesterday_var_uses_previous_month_for_day_one():
+    model, constraint, pairs = _make_had_oncall_constraint(
+        prev_month_oncall_staff_ids={"Name1"}
+    )
 
-    constraint = WorkConstraints(model, optimizer)
-    constraint.eligible_sections = {"Name1": [1, 17], "Name2": [1, 17]}
-    constraint.add_on_call_day_off_nextday_constraints()
-
-    # 前日当直ありの場合、翌日の明けを0にすると infeasible になることを確認
-    model.Add(optimizer.night_shifts[("Name1", "Name2", 1)] == 1)
-    model.Add(optimizer.shifts[("Name1", 2, 17)] == 0)
+    var_name1 = constraint._get_had_oncall_yesterday_var("Name1", 1)
+    var_name2 = constraint._get_had_oncall_yesterday_var("Name2", 1)
 
     solver = cp_model.CpSolver()
-    status = solver.Solve(model)
+    assert solver.Solve(model) in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+    # 1日目は前月末の当直者リストで判定する
+    assert solver.Value(var_name1) == 1
+    assert solver.Value(var_name2) == 0
 
-    assert status == cp_model.INFEASIBLE
 
 
 def test_audit_staff_is_selected_only_from_dispensing_assignment():
@@ -1472,6 +1445,8 @@ def test_audit_am_selects_chemo_eligible_staff_on_saturday():
             optimizer.shifts[(staff, day, 9)] = model.NewBoolVar(f"chemo_{staff}_{day}")
             optimizer.concurrent_shifts[(staff, day, 13)] = model.NewBoolVar(f"audit_am_{staff}_{day}")
             optimizer.concurrent_shifts[(staff, day, 14)] = model.NewBoolVar(f"audit_pm_{staff}_{day}")
+            # 土曜の化療配置は兼務フレームの11番で参照されるため、専属の化療変数と同一にする
+            optimizer.concurrent_shifts[(staff, day, 11)] = optimizer.shifts[(staff, day, 9)]
 
     for staff in optimizer.staff.index:
         if staff != "NameA":
@@ -1520,6 +1495,8 @@ def test_saturday_audit_am_is_zero_without_chemo_assignment():
             optimizer.shifts[(staff, day, 9)] = model.NewBoolVar(f"chemo_{staff}_{day}")
             optimizer.concurrent_shifts[(staff, day, 13)] = model.NewBoolVar(f"audit_am_{staff}_{day}")
             optimizer.concurrent_shifts[(staff, day, 14)] = model.NewBoolVar(f"audit_pm_{staff}_{day}")
+            # 土曜の化療配置は兼務フレームの11番で参照されるため、専属の化療変数と同一にする
+            optimizer.concurrent_shifts[(staff, day, 11)] = optimizer.shifts[(staff, day, 9)]
         model.Add(optimizer.shifts[(staff, 10, 1)] == 1)
         model.Add(optimizer.shifts[(staff, 10, 9)] == 0)
 

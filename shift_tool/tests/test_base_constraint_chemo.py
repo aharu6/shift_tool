@@ -39,9 +39,20 @@ class DummyOptimizer:
         self.primary_sections = []
         self.concurrent_sections = []
         self.night_shifts = {}
+        self.model = None
+
+    def get_had_oncall_yesterday_var(self, staff, day):
+        """前日当直なし（常に0）の変数を返すダミー実装。"""
+        var = self.model.NewBoolVar(f"had_oncall_yesterday_{staff}_{day}")
+        self.model.Add(var == 0)
+        return var
 
 
 class DummyConstraint(BaseConstraint):
+    def __init__(self, model, optimizer):
+        super().__init__(model, optimizer)
+        optimizer.model = model
+
     def apply(self):
         return None
 
@@ -103,6 +114,7 @@ class DummyWorkOptimizer:
         self.primary_sections = [9]
         self.concurrent_sections = []
         self.night_shifts = {}
+        self.offrequest_day = 10
         self.prev_month_oncall_staff_ids = []
         self.objective_terms = {}
 
