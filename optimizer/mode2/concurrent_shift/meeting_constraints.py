@@ -12,6 +12,12 @@ class MeetingConstraints(BaseConstraint):
     """会議に関する制約"""
     def apply(self):
         self._meeting_candidates = set()
+        # 会議に配置できなかった対象メンバーの警告用（#334）。
+        # 非出勤で配置できない人は absence_warnings に、出勤していても
+        # 配置されなかった人はペナルティ変数と一緒に placement_penalties
+        # に記録し、解の確定後に report_meeting_warnings でまとめて出す。
+        self.absence_warnings = []
+        self.placement_penalties = []
         meeting_penalty_groups =[
             ("manager_meeting",WEIGHT_FIXED_MANAGER_MEETING,self.fixed_manager_meeting()),
             ("second_friday_conference",WEIGHT_SECOND_FRIDAY_CONFERENCE,self.second_friday_conference()),
@@ -31,6 +37,63 @@ class MeetingConstraints(BaseConstraint):
                 for section in (6, 7, 9, 17):
                     if (staff, day, section) not in self._meeting_candidates:
                         self.model.Add(self.concurrent_shifts[(staff, day, section)] == 0)
+
+    def _note_absence_warning(self, meeting_label, staff, day):
+        """会議の対象メンバーが当日非出勤で配置できないことを記録する。
+
+        休み希望・研修・学会希望がある日は本人の希望なので、呼び出し側で
+        除外してから呼ぶこと。理由は出勤表の印から判定する
+        （○なら「当直明け」、それ以外は「非出勤」）。
+        出勤表の印が読めない場合は「非出勤」とする。
+        """
+        if not hasattr(self, "absence_warnings"):
+            self.absence_warnings = []
+        reason = "非出勤"
+        try:
+            raw = self.optimizer._normalize_attendance_mark(
+                self.optimizer._attendance_value(staff, day)
+            )
+            mark = raw[:-1] if raw.endswith("◎") else raw
+            if mark == "○":
+                reason = "当直明け"
+        except Exception:
+            pass
+        self.absence_warnings.append((day, staff, meeting_label, reason))
+
+    def _note_placement_penalty(self, penalty_var, meeting_label, staff, day):
+        """会議配置のペナルティ変数を、警告表示用に記録する。
+
+        解の確定後にペナルティ変数が1（＝配置されなかった）だった人を
+        report_meeting_warnings で警告する。
+        """
+        if not hasattr(self, "placement_penalties"):
+            self.placement_penalties = []
+        self.placement_penalties.append(
+            (penalty_var, meeting_label, staff, day)
+        )
+
+    def report_meeting_warnings(self, solver):
+        """会議の対象メンバーを配置できなかった場合に警告を表示する（#334）。
+
+        - 非出勤（当直明けを含む）で配置できなかった人
+        - 出勤していても解で配置されなかった人（ペナルティ変数が1の人）
+        どちらも無い場合は何も表示しない。
+        """
+        for day, staff, label, reason in sorted(
+            getattr(self, "absence_warnings", [])
+        ):
+            print(
+                f"⚠️ [会議] Day {day}: {staff} は{label}の対象ですが、"
+                f"出勤表で{reason}のため配置できません。"
+            )
+        for var, label, staff, day in sorted(
+            getattr(self, "placement_penalties", []),
+            key=lambda item: (item[3], item[2]),
+        ):
+            if solver.Value(var):
+                print(
+                    f"⚠️ [会議] Day {day}: {staff} は{label}に配置されませんでした。"
+                )
 
     def _meeting_assignment_var(self, staff, day, section):
         if hasattr(self, "_meeting_candidates"):
@@ -149,6 +212,13 @@ class MeetingConstraints(BaseConstraint):
                 # 当日出勤可能かどうかを判定
                 if not is_attending or is_unavailable_by_hope or is_outpatient:
                     self.model.Add(meeting_var == 0)
+                    if (
+                        not is_attending
+                        and not is_unavailable_by_hope
+                        and not is_outpatient
+                    ):
+                        # 対象メンバーが出勤表で非出勤のため配置できない（#334）
+                        self._note_absence_warning("役職者会議", staff, day)
                     continue
                 
                 penalty = self.model.NewBoolVar(
@@ -157,7 +227,8 @@ class MeetingConstraints(BaseConstraint):
                 self.model.Add(meeting_var == 1).OnlyEnforceIf(penalty.Not())
                 self.model.Add(meeting_var == 0).OnlyEnforceIf(penalty)
                 penalties.append(penalty)
-                
+                self._note_placement_penalty(penalty, "役職者会議", staff, day)
+
         return penalties
 
     def second_friday_conference(self):
@@ -208,6 +279,9 @@ class MeetingConstraints(BaseConstraint):
                 or unavailable_by_hope
             ):
                 self.model.Add(meeting_var == 0)
+                if not unavailable_by_hope:
+                    # 対象メンバーが出勤表で非出勤のため配置できない（#334）
+                    self._note_absence_warning("第2金曜の会議", staff, day)
                 continue
             
             # 第二金曜日の会議に出席するかどうかのペナルティを設定
@@ -217,6 +291,7 @@ class MeetingConstraints(BaseConstraint):
             self.model.Add(meeting_var == 1).OnlyEnforceIf(penalty.Not())
             self.model.Add(meeting_var == 0).OnlyEnforceIf(penalty)
             penalties.append(penalty)
+            self._note_placement_penalty(penalty, "第2金曜の会議", staff, day)
         return penalties
     
     def fixed_medical_safety_working_group(self):
@@ -260,23 +335,21 @@ class MeetingConstraints(BaseConstraint):
         for staff in self.staff.index:
             if self.staff.loc[staff, '主任以上'] != True:
                 continue
-            
-            # 出勤状況や希望が合わない場合はスキップ
-            if (
-                not self.optimizer.get_period_attendance_status(staff, day, "PM")
-                or self._hope_matches(
-                    self._get_hope_value(staff,day,default=7),
-                    FORCED_OFF_HOPE_VALUES | {6,11},
-                )
-            ):
-                continue
-            
-            floor = self._get_staff_column_value(staff,"Floor")
+
+            is_attending = self.optimizer.get_period_attendance_status(
+                staff, day, "PM"
+            )
+            unavailable_by_hope = self._hope_matches(
+                self._get_hope_value(staff, day, default=7),
+                FORCED_OFF_HOPE_VALUES | {6, 11},
+            )
+
+            floor = self._get_staff_column_value(staff, "Floor")
             # 対象外のフロアのスタッフはスキップ
-            #6:化療, 8:調剤室, 9:外来, 10:部長のフロアは対象外
-            if pd.isna(floor) or floor in {6,8,9,10}:
+            # 6:化療, 8:調剤室, 9:外来, 10:部長のフロアは対象外
+            if pd.isna(floor) or floor in {6, 8, 9, 10}:
                 continue
-            
+
             section_id = section_id_by_floor.get(floor)
             # 対象外のセクションのスタッフはスキップ
             if (
@@ -284,9 +357,19 @@ class MeetingConstraints(BaseConstraint):
                 or section_id not in self.get_eligible_sections.get(staff, [])
             ):
                 continue
-            
+
+            # 出勤状況や希望が合わない場合はスキップ。
+            # 希望がなく非出勤の場合は、対象メンバーを配置できない
+            # 事実を警告用に記録する（#334）。
+            if not is_attending or unavailable_by_hope:
+                if not is_attending and not unavailable_by_hope:
+                    self._note_absence_warning(
+                        "医療安全ワーキンググループ", staff, day
+                    )
+                continue
+
             meeting_var = self._meeting_assignment_var(
-                staff,day,meeting_section_id
+                staff, day, meeting_section_id
             )
             penalty = self.model.NewBoolVar(
                 f"medical_safety_meeting_assignment_penalty_{staff}_{day}"
@@ -294,7 +377,10 @@ class MeetingConstraints(BaseConstraint):
             self.model.Add(meeting_var == 1).OnlyEnforceIf(penalty.Not())
             self.model.Add(meeting_var == 0).OnlyEnforceIf(penalty)
             penalties.append(penalty)
-            
+            self._note_placement_penalty(
+                penalty, "医療安全ワーキンググループ", staff, day
+            )
+
         return penalties
                     
     def general_meeting(self):
@@ -371,6 +457,9 @@ class MeetingConstraints(BaseConstraint):
                 or unvailable_by_hope
             ):
                 self.model.Add(meeting_var == 0)
+                if not unvailable_by_hope:
+                    # 対象メンバーが出勤表で非出勤のため配置できない（#334）
+                    self._note_absence_warning("薬審", staff, day)
                 continue
             penalty_var = self.model.NewBoolVar(
                 f"yakushin_penalty_{staff}_{day}"
@@ -378,6 +467,7 @@ class MeetingConstraints(BaseConstraint):
             self.model.Add(meeting_var == 1).OnlyEnforceIf(penalty_var.Not())
             self.model.Add(meeting_var == 0).OnlyEnforceIf(penalty_var)
             penalties.append(penalty_var)
+            self._note_placement_penalty(penalty_var, "薬審", staff, day)
         return penalties
         #work_requestsのペナルティと合わせて目的関数に加算する様にする
 

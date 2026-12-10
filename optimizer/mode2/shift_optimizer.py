@@ -382,6 +382,8 @@ class ShiftOptimizer(BaseShiftOptimizer):
                 for staff in self.concurrent_constraints._mode2_ict_available_staff(day):
                     if not solver.Value(self.concurrent_shifts[(staff, day, 3)]):
                         print(f"⚠️ [ICT回診] Day {day}: {staff} は未配置です。")
+            # 会議の対象メンバーを配置できなかった場合の警告（#334）
+            self.meeting_constraints.report_meeting_warnings(solver)
             return status,solver,[]
         
         status_name = solver.StatusName(status)
