@@ -49,6 +49,7 @@ def test_mode1_fixes_porifa_flags_and_minimizes_registered_objective():
     choice = optimizer.model.NewBoolVar("choice")
     optimizer.porifa_tuesday_vars = {6: tuesday}
     optimizer.porifa_friday_vars = {2: friday}
+    optimizer.previous_december_carryover = None
     optimizer.objective_terms = [("choice", 1 - choice)]
     optimizer.oncall_constraints = SimpleNamespace(apply=lambda: None)
     optimizer.work_constraints = SimpleNamespace(

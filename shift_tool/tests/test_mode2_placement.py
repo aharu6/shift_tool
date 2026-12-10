@@ -1261,7 +1261,7 @@ def test_weekly_excel_iso_week_year_rollover(tmp_path):
     assert "C" in second.loc["ポリファーマシーチーム", "1月1日（火）"]
 
 
-@pytest.mark.parametrize("day", [0, 1.5, 35, None])
+@pytest.mark.parametrize("day", [0, 1.5, 37, None])
 def test_weekly_excel_rejects_invalid_day(tmp_path, day):
     data = pd.DataFrame({
         "Name": ["A"], "日付": [day], "専属業務": ["調剤室"],
