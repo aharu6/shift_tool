@@ -499,11 +499,11 @@ def ensure_next_month_records(staff_list, today=None):
     【背景】
     シフト作成（最適化）は対象月のレコードが無いとエラーになるため、
     翌月分のレコードは毎月手作業で用意する必要があった。シフト作成の
-    準備は毎月12日ごろから始まるので、それ以降に編集アプリが起動
+    準備は毎月10日ごろから始まるので、それ以降に編集アプリが起動
     したら、翌月分を自動で用意して手作業をなくす。
 
     【動作】
-    - today（省略時は今日）の日が 12 日より前なら何もしない
+    - today（省略時は今日）の日が 10 日より前なら何もしない
     - 翌月のレコードが1件でもあれば何もしない（編集済みの内容を
       上書きしないため）
     - コピー元は今月のレコード。今月分が無ければ、年月が設定された
@@ -526,7 +526,7 @@ def ensure_next_month_records(staff_list, today=None):
     """
     if today is None:
         today = date.today()
-    if today.day < 12:
+    if today.day < 10:
         return staff_list, None
     current = f"{today.year:04d}-{today.month:02d}"
     next_month = _next_year_month(current)
