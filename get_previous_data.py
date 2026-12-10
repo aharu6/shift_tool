@@ -146,6 +146,11 @@ class GetPreviousData:
 
     #前月複数シフトファイル
     def _load_previous_month_shifts_files_path():
+        # 「読み込み用ファイル/シフト表」フォルダがあれば自動で使う（#336）
+        auto_folder = Path(iDir) / "読み込み用ファイル" / "シフト表"
+        if auto_folder.exists():
+            print(f"過去のシフト表フォルダは {auto_folder} を自動で使います")
+            return str(auto_folder)
         shift_folder_path = filedialog.askdirectory(
             title = "集計する過去のシフト表が入ったフォルダを選択してください",
             initialdir = iDir,
@@ -318,12 +323,25 @@ class GetPreviousData:
         print(f"前月の当直回数: {counts}")
         return counts
 
-    def _load_previous_month_shift(former_name_map=None):
-        shift_path = tkinter.filedialog.askopenfilename(
-            title = "前月シフトファイルを選択してください",
-            initialdir=iDir,
-            filetypes=[("Excel files", "*.xlsx")],
-        )
+    def _load_previous_month_shift(former_name_map=None, year=None, month=None):
+        # year/month が渡された場合は「読み込み用ファイル/シフト表」から
+        # 前月のファイルを自動選択する（#336）。候補が無ければダイアログ。
+        shift_path = "dialog"
+        if year is not None and month is not None:
+            prev_year, prev_month = GetPreviousData._get_previous_year_month(
+                year, month
+            )
+            shift_path = GetPreviousData._choose_dated_input_file(
+                "前月シフト", "シフト表", prev_year, prev_month
+            )
+        if shift_path == "dialog":
+            shift_path = tkinter.filedialog.askopenfilename(
+                title = "前月シフトファイルを選択してください",
+                initialdir=iDir,
+                filetypes=[("Excel files", "*.xlsx")],
+            )
+        else:
+            shift_path = str(shift_path)
         
         if not Path(shift_path).exists():
             print(f"前月シフトファイルが見つかりません: {shift_path}")
@@ -387,6 +405,62 @@ class GetPreviousData:
         last_week_df = shift_df[['Name'] + [str(offset_day) for offset_day in range(-1,-8,-1) if str(offset_day) in shift_df.columns]]
         last_week_df.attrs['oncall_counts'] = previous_month_oncall_counts
         return last_week_df
+
+    def _find_dated_input_candidates(folder_name, year, month):
+        """「読み込み用ファイル」配下のフォルダから、年月の合う入力ファイルを探す（#336）。
+
+        フォルダ内の xlsx のうち、ファイル名から読める年月が指定の
+        年月と一致するものを候補として返す（ファイル名の並び順）。
+        年月判定にはスタッフ条件で使う表記ゆれ対応（#232）を再利用する。
+        フォルダが無い場合は空リスト。
+        """
+        from staff_conditions.convert_staff_conditions import (
+            parse_year_month_text,
+        )
+
+        folder = Path(iDir) / "読み込み用ファイル" / folder_name
+        if not folder.exists():
+            return []
+        candidates = []
+        for path in sorted(folder.glob("*.xlsx")):
+            if parse_year_month_text(path.stem) == (year, month):
+                candidates.append(path)
+        return candidates
+
+    def _choose_dated_input_file(label, folder_name, year, month):
+        """年月の合う入力ファイルを自動選択する（#336）。
+
+        戻り値:
+        - Path: 使うファイルが決まった場合
+        - "dialog": ファイル選択ダイアログで選んでもらう場合
+
+        候補が1つだけの場合は自動で使い、使ったファイル名を表示する。
+        候補が複数の場合は番号付き一覧を表示し、番号で選んでもらう
+        （Enterのみはダイアログ）。候補が無い場合はダイアログ。
+        """
+        candidates = GetPreviousData._find_dated_input_candidates(
+            folder_name, year, month
+        )
+        if not candidates:
+            return "dialog"
+        if len(candidates) == 1:
+            chosen = candidates[0]
+            print(f"{label}は {chosen.name} を自動で使います")
+            return chosen
+        print(f"{label}の候補が複数見つかりました:")
+        for index, path in enumerate(candidates, start=1):
+            print(f"  {index}: {path.name}")
+        print("操作案内:")
+        print("  番号を入力すると、そのファイルを使います")
+        print("  Enterキーのみを押すと、ファイル選択ダイアログが表示されます")
+        answer = input("番号を入力してください: ").strip()
+        if answer.isdigit() and 1 <= int(answer) <= len(candidates):
+            chosen = candidates[int(answer) - 1]
+            print(f"{label}に {chosen.name} を使います")
+            return chosen
+        if answer:
+            print("番号が正しくないため、ファイル選択ダイアログを表示します")
+        return "dialog"
 
     def _find_previous_month_hope_candidates(year, month):
         """前月の希望ファイルの候補をフォルダから探す（#210）。
@@ -795,11 +869,17 @@ class GetPreviousData:
         """前年の同月の年末年始シフトExcelを読み込む。"""
         if month not in (12, 1):
             return None
-        path = filedialog.askopenfilename(
-            title=f"前年{year - 1}年{month}月シフトファイルを選択してください",
-            initialdir=iDir,
-            filetypes=[("Excel files", "*.xlsx")],
+        # 「読み込み用ファイル/シフト表」から前年同月のファイルを
+        # 自動選択する（#336）。候補が無ければダイアログ。
+        path = GetPreviousData._choose_dated_input_file(
+            f"前年{month}月シフト", "シフト表", year - 1, month
         )
+        if path == "dialog":
+            path = filedialog.askopenfilename(
+                title=f"前年{year - 1}年{month}月シフトファイルを選択してください",
+                initialdir=iDir,
+                filetypes=[("Excel files", "*.xlsx")],
+            )
         if not path:
             raise ValueError(f"前年{month}月のシフトファイルが選択されませんでした。")
         try:

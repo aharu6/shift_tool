@@ -398,11 +398,19 @@ class Mode2Optimizer:
             allow_index_fallback=False,
         )
         
-        hope_list_pass = tkinter.filedialog.askopenfilename(
-            title="希望リストのファイルを選択してください",
-            initialdir=iDir,
-            filetypes=[("Excel files", "*.xlsx *.xls"),("All files","*.*")]
+        # 「読み込み用ファイル/希望表」に対象年月のファイルがあれば
+        # 自動選択する（#336）。候補が無ければダイアログ。
+        hope_choice = GetPreviousData._choose_dated_input_file(
+            "希望表", "希望表", year, month
         )
+        if hope_choice == "dialog":
+            hope_list_pass = tkinter.filedialog.askopenfilename(
+                title="希望リストのファイルを選択してください",
+                initialdir=iDir,
+                filetypes=[("Excel files", "*.xlsx *.xls"),("All files","*.*")]
+            )
+        else:
+            hope_list_pass = str(hope_choice)
         if not hope_list_pass:
             print("エラー: 希望リストのファイルが選択されませんでした")
             return
@@ -429,11 +437,20 @@ class Mode2Optimizer:
         validate_name_alignment(staff_list_df,hope_list)
         
         #mode1で作成したスタッフの出勤・非出勤のリスト
-        mode1_attendance_list = tkinter.filedialog.askopenfilename(
-            title="mode1で作成したスタッフの出勤・非出勤リストを選択してください",
-            initialdir=iDir,
-            filetypes=[("Excel files", "*.xlsx *.xls"),("All files","*.*")]
+        # resultフォルダに対象年月の出勤表があれば自動で使う（#336）。
+        # 無ければダイアログで選んでもらう。
+        attendance_auto_path = (
+            Path(iDir) / "result" / f"work_status_wide_{year}_{month:02d}.xlsx"
         )
+        if attendance_auto_path.exists():
+            print(f"mode1の出勤表は {attendance_auto_path.name} を自動で使います")
+            mode1_attendance_list = str(attendance_auto_path)
+        else:
+            mode1_attendance_list = tkinter.filedialog.askopenfilename(
+                title="mode1で作成したスタッフの出勤・非出勤リストを選択してください",
+                initialdir=iDir,
+                filetypes=[("Excel files", "*.xlsx *.xls"),("All files","*.*")]
+            )
         if not mode1_attendance_list:
             print("エラー: mode1で作成したスタッフの出勤・非出勤リストが選択されませんでした")
             return

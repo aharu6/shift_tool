@@ -132,7 +132,7 @@ class Mode1Optimizer:
         except Exception:
             former_name_map = {}
 
-        previous_month_shift = GetPreviousData._load_previous_month_shift(former_name_map)#前月のシフト
+        previous_month_shift = GetPreviousData._load_previous_month_shift(former_name_map, year, month)#前月のシフト
         previous_month_oncall_counts = (
             dict(previous_month_shift.attrs.get('oncall_counts', {}))
             if previous_month_shift is not None else {}
@@ -220,11 +220,19 @@ class Mode1Optimizer:
                 print(f"エラー: {exc}")
                 return 1
 
-        hope_list_pass = tkinter.filedialog.askopenfilename(
-            title="希望リストのファイルを選択してください",
-            initialdir=iDir,
-            filetypes=[("Excel files", "*.xlsx"), ("All files", "*.*")]
+        # 「読み込み用ファイル/希望表」に対象年月のファイルがあれば
+        # 自動選択する（#336）。候補が無ければダイアログ。
+        hope_choice = GetPreviousData._choose_dated_input_file(
+            "希望表", "希望表", year, month
         )
+        if hope_choice == "dialog":
+            hope_list_pass = tkinter.filedialog.askopenfilename(
+                title="希望リストのファイルを選択してください",
+                initialdir=iDir,
+                filetypes=[("Excel files", "*.xlsx"), ("All files", "*.*")]
+            )
+        else:
+            hope_list_pass = str(hope_choice)
         if not hope_list_pass:
             print("エラー: 希望リストのファイルが選択されませんでした。")
             return 1
