@@ -16,6 +16,7 @@ from ortools.sat.python import cp_model
 from create_calender import CalendarCreator
 from optimizer.method.baseshiftoptimizer import BaseShiftOptimizer
 from optimizer.method.calendar_dates import limit_schedule_input_columns
+from optimizer.method.hope_symbol_check import confirm_unknown_hope_symbols
 iDir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 class Mode1Optimizer:
     @staticmethod
@@ -261,6 +262,11 @@ class Mode1Optimizer:
         #NaNは"なし"に置換する
         hope_list = hope_list.replace(pd.NA, "なし")
         validate_name_alignment(staff_list_df, hope_list)
+        # 認識できない希望記号は黙って無視されてしまう（希望の漏れ）ため、
+        # 読み込み直後にチェックして警告・続行確認する（#342）
+        if not confirm_unknown_hope_symbols(hope_list, year, month):
+            print("希望表の記号を直してから、もう一度実行してください。")
+            return 1
         hope_list_for_output = hope_list_for_output[
             hope_list_for_output["Name"].notna()
         ]

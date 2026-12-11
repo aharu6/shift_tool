@@ -12,6 +12,7 @@ from ortools.sat.python import cp_model
 from create_calender import CalendarCreator
 from optimizer.method.baseshiftoptimizer import BaseShiftOptimizer
 from optimizer.method.calendar_dates import limit_schedule_input_columns
+from optimizer.method.hope_symbol_check import confirm_unknown_hope_symbols
 from optimizer.method.staff_conditions import (
     default_staff_conditions_json_path,
     read_staff_conditions,
@@ -435,6 +436,11 @@ class Mode2Optimizer:
         #NaNは"なし"に置換する
         hope_list = hope_list.replace(pd.NA, "なし")
         validate_name_alignment(staff_list_df,hope_list)
+        # 認識できない希望記号は黙って無視されてしまう（希望の漏れ）ため、
+        # 読み込み直後にチェックして警告・続行確認する（#342）
+        if not confirm_unknown_hope_symbols(hope_list, year, month):
+            print("希望表の記号を直してから、もう一度実行してください。")
+            return
         
         #mode1で作成したスタッフの出勤・非出勤のリスト
         # resultフォルダに対象年月の出勤表があれば自動で使う（#336）。
