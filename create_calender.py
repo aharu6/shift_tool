@@ -84,9 +84,29 @@ def _weekly_base_name(name):
             text = text[len(prefix):]
             break
     text = text.replace(" ◎", "")
+    if text.endswith("◎"):
+        # 時短者が当直の日の「Name◎」表記（#344）
+        text = text[:-1]
     for decoration in ("（AM休）", "（PM休）", "(時短)"):
         text = text.replace(decoration, "")
     return text.strip()
+
+
+def _oncall_display_name(name):
+    """当直担当・当直相方の行の表示名に二重丸を付ける（#344）。
+
+    通常は「Name ◎」と空白を挟んで付ける。時短スタッフは当直の日は
+    夜まで残るため「(時短)」の注記を外し、「Name◎」と表示する。
+    半休の装飾（「（AM休）」など）が付いている場合は、注記だけを
+    外して「Name（AM休） ◎」とする。
+    """
+    text = str(name)
+    if "(時短)" not in text:
+        return f"{text} ◎"
+    text = text.replace("(時短)", "")
+    if text.endswith("）"):
+        return f"{text} ◎"
+    return f"{text}◎"
 
 
 def _add_jitan_audit_supplements(week_df):
@@ -1874,9 +1894,9 @@ class CalendarCreator:
                 else name
             )
         # 時短スタッフは名前の末尾に「(時短)」を付ける（#241）。
-        # 半休・当直などの装飾より先に付けるので、表記は
-        # 「Name(時短)（AM休） ◎」のようになる。表示名が設定されて
-        # いるスタッフは、変換後の表示名の方に付ける。
+        # 半休・当直などの装飾より先に付ける。ただし当直の日は
+        # 後段で注記を外して「Name◎」にする（#344）。表示名が
+        # 設定されているスタッフは、変換後の表示名の方に付ける。
         if staff_info is not None and '時短' in staff_info.columns:
             jitan_display_names = set()
             for staff_name, row in staff_info.iterrows():
@@ -1900,9 +1920,10 @@ class CalendarCreator:
             )
         
         # 当直担当または当直相方の行だけ、表示名の末尾に二重丸を付加する。
+        # 時短スタッフは当直の日は「(時短)」を外して「Name◎」にする（#344）。
         df_result['Name'] = df_result.apply(
             lambda row: (
-                f"{row['Name']} ◎"
+                _oncall_display_name(row['Name'])
                 if pd.notna(row['Name'])
                 and str(row['Name']).strip()
                 and any(role in str(row.get('当直', '')) for role in ('当直担当', '当直相方'))

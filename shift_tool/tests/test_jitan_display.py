@@ -10,7 +10,12 @@ import json
 
 import pandas as pd
 
-from create_calender import CalendarCreator, _is_truthy_flag
+from create_calender import (
+    CalendarCreator,
+    _is_truthy_flag,
+    _oncall_display_name,
+    _weekly_base_name,
+)
 from optimizer.method.staff_conditions import _clean_staff_conditions
 from staff_conditions.staff_conditions_json import (
     COLUMN_NAMES,
@@ -167,3 +172,45 @@ def test_weekly_without_jitan_column_is_unchanged(tmp_path):
         "6月1日（月）",
     ]
     assert dispensing == "A"
+
+
+def test_oncall_display_name():
+    """当直の日の表示名（#344）。
+
+    時短スタッフは「(時短)」を外して「Name◎」、通常スタッフは
+    従来どおり「Name ◎」、半休装飾がある時短者は注記だけ外す。
+    """
+    assert _oncall_display_name("A(時短)") == "A◎"
+    assert _oncall_display_name("B") == "B ◎"
+    assert _oncall_display_name("A(時短)（AM休）") == "A（AM休） ◎"
+
+
+def test_weekly_base_name_strips_oncall_mark_without_space():
+    """「Name◎」からも素の名前を取り出せること（#344）。"""
+    assert _weekly_base_name("A◎") == "A"
+    assert _weekly_base_name("A ◎") == "A"
+    assert _weekly_base_name("A(時短)") == "A"
+
+
+def test_weekly_jitan_oncall_has_no_suffix(tmp_path):
+    """時短スタッフが当直の日は「Name◎」、当直でない日は「Name(時短)」。
+
+    通常スタッフの当直は従来どおり「Name ◎」のままであること。
+    """
+    data = pd.DataFrame(
+        {
+            "Name": ["A", "A", "B"],
+            "日付": [1, 2, 1],
+            "専属業務": ["調剤室", "調剤室", "4階"],
+            "兼務業務": ["", "", ""],
+            "当直": ["当直担当", "なし", "当直相方"],
+        }
+    )
+    staff_info = pd.DataFrame(
+        {"時短": [True, False], "表示名": [None, None]}, index=["A", "B"]
+    )
+    sheet = _weekly_sheet(tmp_path, data, staff_info)
+    dispensing_row = "調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）"
+    assert sheet.loc[dispensing_row, "6月1日（月）"] == "A◎"
+    assert sheet.loc[dispensing_row, "6月2日（火）"] == "A(時短)"
+    assert sheet.loc["4階\n月5名、火～土4名", "6月1日（月）"] == "B ◎"
