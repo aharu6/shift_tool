@@ -94,11 +94,19 @@ class OncallConstraints(BaseConstraint):
         super().__init__(model, optimizer)
         # 月累計当直回数を追跡する変数（公平性判断に使用）
         self.monthly_oncall_counts = {}
+        # 主任以上・当直月1回スタッフの当直希望が月1回上限を超えた
+        # 場合の扱い（#348・#349）。apply() の冒頭で実行者に
+        # a/b/c を選ばせ、スタッフ名 -> "a"/"c" で保持する
+        # （b はエラーで止めるため保持しない）。
+        self._excess_oncall_choices = {}
         self._had_oncall_today_vars = {}
         self._soft_oncall_rule_configs = SOFT_ONCALL_RULE_CONFIGS
         self.sync_penalties = self.add_oncall_paring_sync_constraints()
         
     def apply(self):
+        # 主任以上・当直月1回スタッフの当直希望が上限を超えている
+        # 場合は、制約を組む前に扱い（a/b/c）を選ばせる（#348・#349）
+        self._resolve_excess_oncall_requests()
         # 制約の適用順序を変更：除外制約を先に適用してから、毎日の確保を行う
         self.add_oncall_constraints()#当直の基本制約（希望リストによる除外など）
         self._validate_oncall_requests()#事前検証：希望と制約の競合チェック
@@ -308,6 +316,114 @@ class OncallConstraints(BaseConstraint):
                 and self.staff.loc[staff, '当直'] == True
             )
         return False
+
+    def _is_excess_oncall_choice_target(self, staff):
+        """当直希望が月1回上限を超えたとき扱いを選ばせる対象か返す。
+
+        対象は主任以上（#348）と当直月1回=True（#349）のスタッフで、
+        扱いは両者で揃える（2026-12-14 決定）。外来スタッフは
+        希望件数がそのまま上限（#110）のため対象外。
+        """
+        if not self._is_enabled_value(self.staff.loc[staff, '当直']):
+            return False
+        if self._is_enabled_value(self.staff.loc[staff, '休職']):
+            return False
+        if self.staff.loc[staff, 'Floor'] == 9:
+            return False
+        if self._is_enabled_value(self.staff.loc[staff, '主任以上']):
+            return True
+        return (
+            '当直月1回' in self.staff.columns
+            and self._is_enabled_value(self.staff.loc[staff, '当直月1回'])
+        )
+
+    def _oncall_request_days(self, staff):
+        """スタッフの当直希望日（希望値8）のリストを返す。"""
+        return [
+            day
+            for day in range(1, self.days + 1)
+            if self._hope_matches(
+                self._get_hope_value(staff, day, default=7), {8}
+            )
+        ]
+
+    def _excess_oncall_choice(self, staff):
+        """上限超過希望への選択（"a"/"c"、未選択なら None）を返す。"""
+        return getattr(self, '_excess_oncall_choices', {}).get(staff)
+
+    def _monthly_oncall_cap(self, staff, request_count):
+        """期間内の当直回数上限を返す。
+
+        - 外来: 希望件数そのもの（#110）
+        - 上限超過希望で a（全部通す）を選んだスタッフ: 希望件数
+        - 主任以上・当直月1回: 月1回（c を選んでも上限は1回のまま）
+        - それ以外: 月2回
+        """
+        if self.staff.loc[staff, 'Floor'] == 9:
+            return request_count
+        if self._excess_oncall_choice(staff) == 'a':
+            return request_count
+        if self._is_excess_oncall_choice_target(staff):
+            return 1
+        return 2
+
+    def _resolve_excess_oncall_requests(self, input_fn=input):
+        """月1回上限を超える当直希望の扱いを実行者に選ばせる。
+
+        主任以上（#348）と当直月1回=True（#349）のスタッフで、
+        同じ期間（対象月、12月作成時の翌1月1〜3日は別期間）に
+        当直希望が2件以上ある場合に、スタッフごとに確認する。
+
+        - a: 希望を全部通す（そのスタッフの月上限を希望件数にする）
+        - b: 希望間違いとしてエラーで止める
+        - c: 希望のうち1回だけをソルバーに選ばせて叶える
+        """
+        self._excess_oncall_choices = {}
+        for staff in self.staff.index:
+            if not self._is_excess_oncall_choice_target(staff):
+                continue
+            request_days = self._oncall_request_days(staff)
+            excess_periods = [
+                [day for day in request_days if day in period]
+                for period in self._oncall_month_periods()
+            ]
+            excess_periods = [
+                days for days in excess_periods if len(days) > 1
+            ]
+            if not excess_periods:
+                continue
+            reason = (
+                '主任以上'
+                if self._is_enabled_value(self.staff.loc[staff, '主任以上'])
+                else '当直月1回'
+            )
+            days_text = '、'.join(
+                f"{day}日"
+                for days in excess_periods
+                for day in days
+            )
+            print(
+                f"\n⚠️ {staff}さん（{reason}、当直は月1回まで）の"
+                f"当直希望が上限を超えています: {days_text}"
+            )
+            print("  a: 希望を全部通す")
+            print("  b: 希望間違いとしてエラーで止める")
+            print("  c: 希望のうち1回だけ叶える（どれかは自動で選ぶ）")
+            while True:
+                answer = input_fn("扱いを選んでください [a/b/c]: ")
+                answer = str(answer).strip().lower()
+                if answer in ('a', 'b', 'c'):
+                    break
+                print("a、b、c のいずれかを入力してください。")
+            if answer == 'b':
+                raise ValueError(
+                    f"スタッフ{staff}の当直希望が月1回上限を超えています"
+                    f"（希望間違いとして中止）: {days_text}。"
+                    "希望を見直してください。"
+                )
+            self._excess_oncall_choices[staff] = answer
+            print(f"  → {staff}さんは「{answer}」で進めます。")
+        return self._excess_oncall_choices
 
     def add_oncall_constraints(self):
         """
@@ -537,6 +653,13 @@ class OncallConstraints(BaseConstraint):
                                 for day in outpatient_request_days
                                 if day in month_periods[0]
                             )
+                        elif self._excess_oncall_choice(staff) == 'a':
+                            # 上限超過希望を全部通す選択（#348・#349）
+                            oncall_cap = sum(
+                                1
+                                for day in self._oncall_request_days(staff)
+                                if day in month_periods[0]
+                            )
                         else:
                             oncall_cap = 1
                         self.model.Add(sum(total_oncalls_role) <= oncall_cap)
@@ -556,16 +679,22 @@ class OncallConstraints(BaseConstraint):
                         ]
                         if later_oncalls:
                             # 外来ははみ出し期間も希望件数まで（#265）、
-                            # それ以外は従来どおり期間内1回まで
-                            later_cap = (
-                                sum(
+                            # 上限超過希望を全部通す選択（#348・#349）も
+                            # 希望件数まで。それ以外は期間内1回まで
+                            if is_outpatient:
+                                later_cap = sum(
                                     1
                                     for day in outpatient_request_days
                                     if day in period
                                 )
-                                if is_outpatient
-                                else 1
-                            )
+                            elif self._excess_oncall_choice(staff) == 'a':
+                                later_cap = sum(
+                                    1
+                                    for day in self._oncall_request_days(staff)
+                                    if day in period
+                                )
+                            else:
+                                later_cap = 1
                             self.model.Add(sum(later_oncalls) <= later_cap)
 
                 elif self.staff.loc[staff,'当直']==True and self.staff.loc[staff,'休職']==False and self.staff.loc[staff,'Floor'] not in [9]:
@@ -1364,11 +1493,9 @@ class OncallConstraints(BaseConstraint):
         # 月間の当直枠の計算
         # 外来スタッフは希望した分だけが枠になる（#110）
         monthly_slot_capacity = sum(
-            len(staff_request_days.get(staff, []))
-            if self.staff.loc[staff, 'Floor'] == 9
-            else 1
-            if bool(self.staff.loc[staff, '主任以上'])
-            else 2
+            self._monthly_oncall_cap(
+                staff, len(staff_request_days.get(staff, []))
+            )
             for staff in active_staff
         )
         # 必要当直枠の計算
@@ -1396,12 +1523,12 @@ class OncallConstraints(BaseConstraint):
             #このチェックでは上限を超えることはない
             for period in self._oncall_month_periods():
                 count = sum(day in period for day in request_days)
-                if self.staff.loc[staff, 'Floor'] == 9:
+                if self._excess_oncall_choice(staff) in ('a', 'c'):
+                    # a: 全部通す、c: 1回だけ選んで叶える（#348・#349）。
+                    # どちらも希望件数自体は上限超過として扱わない
                     max_count = count
-                elif bool(self.staff.loc[staff, '主任以上']):
-                    max_count = 1
                 else:
-                    max_count = 2
+                    max_count = self._monthly_oncall_cap(staff, count)
                 if count > max_count:
                     issues_found = True
                     raise ValueError(f"スタッフ{staff}の希望回数が上限を超えています: 希望{count}回 > 上限{max_count}回")
@@ -1484,6 +1611,10 @@ class OncallConstraints(BaseConstraint):
         for staff, request_days in staff_request_days.items():
             if 16 in self.get_eligible_sections.get(staff, []):
                 continue
+            if self._excess_oncall_choice(staff) == 'c':
+                # 希望のうち1回だけ叶える選択では、希望日同士が
+                # 7日以内でも両立する（#348・#349）
+                continue
             for previous_day, next_day in zip(request_days, request_days[1:]):
                 if next_day - previous_day <= 7:
                     raise ValueError(
@@ -1551,21 +1682,34 @@ class OncallConstraints(BaseConstraint):
                 if self._next_day_hope_blocks_oncall(partner, day, {8}):
                     reasons.append('翌日の希望で前日当直不可')
 
-                partner_max_count = (
-                    1
-                    if self.staff.loc[partner, 'Floor'] == 9
-                    or bool(self.staff.loc[partner, '主任以上'])
-                    else 2
-                )
                 period = next(p for p in self._oncall_month_periods() if day in p)
-                if sum(d in period for d in staff_request_days.get(partner, [])) >= partner_max_count:
+                partner_request_count = sum(
+                    d in period
+                    for d in staff_request_days.get(partner, [])
+                )
+                partner_max_count = self._monthly_oncall_cap(
+                    partner, partner_request_count
+                )
+                if (
+                    # c 選択者は希望日のうち1回で月上限を使うため、
+                    # 他の日の相手候補にはならない（#348・#349）
+                    self._excess_oncall_choice(partner) == 'c'
+                    or (
+                        partner_max_count > 0
+                        and partner_request_count >= partner_max_count
+                    )
+                ):
                     reasons.append('当直希望で月上限到達')
                 partner_has_spacing_rule = (
                     16 not in self.get_eligible_sections.get(partner, [])
                 )
-                if partner_has_spacing_rule and any(
-                    abs(request_day - day) <= 7
-                    for request_day in staff_request_days.get(partner, [])
+                if (
+                    partner_has_spacing_rule
+                    and self._excess_oncall_choice(partner) != 'c'
+                    and any(
+                        abs(request_day - day) <= 7
+                        for request_day in staff_request_days.get(partner, [])
+                    )
                 ):
                     reasons.append('当直希望との7日間隔')
 
@@ -1603,6 +1747,15 @@ class OncallConstraints(BaseConstraint):
             )
 
             if not eligible_partners:
+                if self._excess_oncall_choice(requester) == 'c':
+                    # 希望のうち1回だけ叶える選択では、この日が
+                    # 叶わなくても他の希望日で成立しうるため、
+                    # ここでは止めず共同検証に任せる（#348・#349）
+                    print(
+                        f"  ℹ️ {requester}さんの{day}日は相手候補なし。"
+                        "他の希望日で叶える前提で進めます。"
+                    )
+                    continue
                 raise ValueError(
                     f"スタッフ{requester}の{day}日当直希望を満たせる相手候補がいません。"
                     f"除外理由={exclusion_counts}; 除外例={exclusion_examples}"
@@ -1771,27 +1924,45 @@ class OncallConstraints(BaseConstraint):
                         ):
                             pair_is_allowed = False
                             break
-                        max_monthly_oncalls = (
-                            1
-                            if self.staff.loc[staff, 'Floor'] == 9
-                            or self._is_enabled_value(self.staff.loc[staff, '主任以上'])
-                            else 2
-                        )
                         staff_request_days = request_days_by_staff[staff]
                         period = next(p for p in self._oncall_month_periods() if day in p)
+                        period_request_count = sum(
+                            request_day in period
+                            for request_day in staff_request_days
+                        )
+                        max_monthly_oncalls = self._monthly_oncall_cap(
+                            staff, period_request_count
+                        )
                         if (
                             day not in staff_request_days
-                            and sum(request_day in period for request_day in staff_request_days)
-                            >= max_monthly_oncalls
+                            and (
+                                # c 選択者は希望日のうち1回で上限を
+                                # 使うため、希望日以外は候補にしない。
+                                # 希望を除く検証（希望日リストが空）では
+                                # 通常の候補として扱う
+                                (
+                                    self._excess_oncall_choice(staff) == 'c'
+                                    and staff_request_days
+                                )
+                                or (
+                                    max_monthly_oncalls > 0
+                                    and period_request_count
+                                    >= max_monthly_oncalls
+                                )
+                            )
                         ):
                             pair_is_allowed = False
                             break
                         has_spacing_rule = (
                             16 not in self.get_eligible_sections.get(staff, [])
                         )
-                        if has_spacing_rule and any(
-                            request_day != day and abs(request_day - day) <= 7
-                            for request_day in staff_request_days
+                        if (
+                            has_spacing_rule
+                            and self._excess_oncall_choice(staff) != 'c'
+                            and any(
+                                request_day != day and abs(request_day - day) <= 7
+                                for request_day in staff_request_days
+                            )
                         ):
                             pair_is_allowed = False
                             break
@@ -1835,7 +2006,14 @@ class OncallConstraints(BaseConstraint):
 
         for day in assignment_days:
             requested_staff = (
-                set(requests_by_day.get(day, []))
+                {
+                    staff
+                    for staff in requests_by_day.get(day, [])
+                    # c 選択者の希望は「どれか1回」なので、この日
+                    # 必ず入る条件にはしない（後段で1回だけ入る
+                    # 制約を付ける。#348・#349）
+                    if self._excess_oncall_choice(staff) != 'c'
+                }
                 if day in requested_days
                 else set()
             )
@@ -1855,21 +2033,31 @@ class OncallConstraints(BaseConstraint):
                 period_assignments = [
                     var for day, var in staff_assignments if day in period
                 ]
-                if self.staff.loc[staff, 'Floor'] == 9:
-                    # 外来の上限はその期間の希望件数（#110）
-                    max_monthly_oncalls = sum(
-                        1
-                        for requested_day, staff_list in requests_by_day.items()
-                        if requested_day in period and staff in staff_list
-                    )
-                elif self._is_enabled_value(self.staff.loc[staff, '主任以上']):
-                    max_monthly_oncalls = 1
-                else:
-                    max_monthly_oncalls = 2
+                period_request_days = [
+                    requested_day
+                    for requested_day, staff_list in requests_by_day.items()
+                    if requested_day in period and staff in staff_list
+                ]
+                max_monthly_oncalls = self._monthly_oncall_cap(
+                    staff, len(period_request_days)
+                )
                 model.Add(sum(period_assignments) <= max_monthly_oncalls)
+                if (
+                    self._excess_oncall_choice(staff) == 'c'
+                    and len(period_request_days) > 1
+                ):
+                    # 希望日のうちちょうど1回だけ入る（#348・#349）
+                    model.Add(
+                        sum(
+                            var
+                            for day, var in staff_assignments
+                            if day in period_request_days
+                        )
+                        == 1
+                    )
             is_monthly_limited = (
                 self.staff.loc[staff, 'Floor'] == 9
-                or self._is_enabled_value(self.staff.loc[staff, '主任以上'])
+                or self._is_excess_oncall_choice_target(staff)
             )
             if (
                 require_regular_staff_once
@@ -2040,6 +2228,10 @@ class OncallConstraints(BaseConstraint):
         """
         当直希望のハード制約
         希望値8のスタッフを希望日の当直ペアに必ず含める。
+
+        上限超過希望で c（1回だけ叶える）を選んだスタッフは、
+        期間内の希望日のうちちょうど1日だけ当直に入る制約にする
+        （#348・#349）。
         """
         request_count = 0
         for staff in self.staff.index:
@@ -2048,10 +2240,37 @@ class OncallConstraints(BaseConstraint):
             if '休職' in self.staff.columns and bool(self.staff.loc[staff, '休職']):
                 continue
 
-            for day in range(1, self.days + 1):
-                if not self._hope_matches(self._get_hope_value(staff, day, default=7), {8}):
-                    continue
+            request_days = self._oncall_request_days(staff)
+            if self._excess_oncall_choice(staff) == 'c':
+                for period in self._oncall_month_periods():
+                    period_days = [
+                        day for day in request_days if day in period
+                    ]
+                    if len(period_days) <= 1:
+                        continue
+                    pair_vars = [
+                        pair_var
+                        for day in period_days
+                        for other_staff in self.staff.index
+                        if staff != other_staff
+                        if (
+                            pair_var := self.optimizer.get_oncall_pair(
+                                staff, other_staff, day
+                            )
+                        ) is not None
+                    ]
+                    self.model.Add(sum(pair_vars) == 1)
+                    request_count += 1
+                    print(
+                        f"  スタッフ{staff}の当直希望"
+                        f"（{'、'.join(f'{day}日' for day in period_days)}）"
+                        "のうち1回だけをハード制約として適用します。"
+                    )
+                    request_days = [
+                        day for day in request_days if day not in period
+                    ]
 
+            for day in request_days:
                 pair_vars = [
                     pair_var
                     for other_staff in self.staff.index
