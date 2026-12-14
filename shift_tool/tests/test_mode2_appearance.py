@@ -186,13 +186,14 @@ def test_weekly_appearance(tmp_path):
     # 調剤室行は最大2名なので行高30pt
     assert sheet.row_dimensions[dispensing_row].height == 30
     assert sheet.cell(row=dispensing_row, column=1).border.right.style == "medium"
-    # 化療はAM・PMの2行に分かれる
+    # 化療はAM・PM2行ではなく、病棟と同じ1人1行の縦長表示（#347）
     labels = [
         str(sheet.cell(row=row, column=1).value or "")
         for row in range(2, sheet.max_row + 1)
     ]
-    assert "化療AM" in labels
-    assert "化療PM" in labels
+    assert "化療" in labels
+    assert "化療AM" not in labels
+    assert "化療PM" not in labels
     # 病棟見出しは縦に結合され、行間は点線
     ward_row = next(
         row for row in range(2, sheet.max_row + 1)
@@ -235,3 +236,54 @@ def test_read_attendance_offrequest_day(tmp_path):
         old_file, index=False, header=False
     )
     assert read_mode1_attendance_offrequest_day(old_file) is None
+
+
+def test_weekly_chemo_vertical_layout(tmp_path):
+    """化療は1人1行の縦長表示で、半休は出勤時間帯を先頭に付ける（#347）。"""
+    shift = pd.DataFrame(
+        {
+            "Name": ["A", "B", "C", "D", "E", "F"],
+            "日付": [1, 1, 1, 1, 1, 1],
+            "専属業務": ["化療", "化療", "化療", "化療", "調剤室", "4階"],
+            "兼務業務": ["", "", "", "", "", ""],
+            "半休": ["", "AM休", "PM休", "", "PM休", "AM休"],
+            "当直": ["なし"] * 6,
+        }
+    )
+    files = CalendarCreator.mk_weekly_shift_schedule(
+        shift, 2026, 6, tmp_path
+    )
+    assert len(files) == 1
+    sheet = openpyxl.load_workbook(files[0]).active
+
+    chemo_row = next(
+        row for row in range(2, sheet.max_row + 1)
+        if sheet.cell(row=row, column=1).value == "化療"
+    )
+    # 2026年6月1日（月）の列
+    monday_column = next(
+        column for column in range(2, sheet.max_column + 1)
+        if "6月1日" in str(sheet.cell(row=1, column=column).value)
+    )
+    names = [
+        sheet.cell(row=chemo_row + offset, column=monday_column).value
+        for offset in range(4)
+    ]
+    # AM休のBは午後出勤で「PMB」、PM休のCは午前出勤で「AMC」
+    assert names == ["A", "PMB", "AMC", "D"]
+    # 見出しは4行分縦に結合される（固定枠4行）
+    assert any(
+        merged.min_row == chemo_row
+        and merged.max_row == chemo_row + 3
+        for merged in sheet.merged_cells.ranges
+    )
+    # 化療行のフォントは他と同じ11pt（旧8ptではない）
+    assert sheet.cell(row=chemo_row, column=monday_column).font.size == 11
+    # 半休のAM/PM先頭付けは調剤室・病棟など全セクション共通
+    values = [
+        str(sheet.cell(row=row, column=monday_column).value or "")
+        for row in range(2, sheet.max_row + 1)
+    ]
+    assert "AME" in values  # 調剤室・PM休
+    assert "PMF" in values  # 4階・AM休
+    assert not any("（AM休）" in v or "（PM休）" in v for v in values)

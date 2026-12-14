@@ -1153,7 +1153,7 @@ def test_weekly_excel_saturday_chemo_ict_and_master(tmp_path):
     files = CalendarCreator.mk_weekly_shift_schedule(data, 2026, 6, tmp_path)
     sheet = pd.read_excel(files[0], index_col=0)
     assert sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "6月6日（土）"] == "AMA"
-    assert sheet.loc["化療PM", "6月6日（土）"] == "A"
+    assert sheet.loc["化療", "6月6日（土）"] == "PMA"
     # #212: マスター管理・ICT回診はそれぞれ独立した行に表示される
     assert sheet.loc["マスター管理", "6月6日（土）"] == "PMA"
     assert sheet.loc["ICT回診", "6月2日（火）"] == "B"
@@ -1184,8 +1184,8 @@ def test_weekly_excel_saturday_admission_shows_only_worked_half(tmp_path):
     })
     files = CalendarCreator.mk_weekly_shift_schedule(data, 2026, 6, tmp_path)
     sheet = pd.read_excel(files[0], index_col=0)
-    assert sheet.loc["入退院センター", "6月6日（土）"] == "AMB（PM休）"
-    assert sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "6月6日（土）"] == "PMA（AM休）"
+    assert sheet.loc["入退院センター", "6月6日（土）"] == "AMB"
+    assert sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "6月6日（土）"] == "PMA"
 
 
 def test_weekly_excel_palliative_half_day_does_not_show_off_period(tmp_path):
@@ -1201,8 +1201,8 @@ def test_weekly_excel_palliative_half_day_does_not_show_off_period(tmp_path):
     sheet = pd.read_excel(files[0], index_col=0)
     assert pd.isna(sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "6月1日（月）"])
     assert pd.isna(sheet.loc["4階\n月5名、火～土4名", "6月4日（木）"])
-    assert "PMA（AM休）" in sheet.loc["緩和回診", "6月1日（月）"]
-    assert "AMB（PM休）" in sheet.loc["緩和回診", "6月4日（木）"]
+    assert "PMA" in sheet.loc["緩和回診", "6月1日（月）"]
+    assert "AMB" in sheet.loc["緩和回診", "6月4日（木）"]
 
 
 def test_weekly_excel_holiday_saturday_admission_is_unchanged(tmp_path):
@@ -1238,7 +1238,7 @@ def test_weekly_excel_spans_december_and_january_in_calendar_order(tmp_path):
     ]
     assert sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "12月31日（木）"] == "PMC"
     assert "D" in sheet.loc["ポリファーマシーチーム", "1月1日（金）"]
-    assert sheet.loc["化療PM", "1月2日（土）"] == "E"
+    assert sheet.loc["化療", "1月2日（土）"] == "PME"
 
 
 def test_weekly_excel_iso_week_year_rollover(tmp_path):
