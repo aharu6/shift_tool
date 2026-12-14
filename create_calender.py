@@ -322,7 +322,7 @@ def _apply_weekly_appearance(excel_path, holidays=()):
     """週間予定表の見た目を実物の週間表に合わせる。
 
     セル内の複数名は改行で連結されているため折り返しを付ける
-    （#218）。フォントはＭＳ Ｐゴシック11pt（化療行は8pt）、
+    （#218）。フォントはＭＳ Ｐゴシック11pt、
     名前は中央揃え、日曜・祝日の見出しだけをグレーにする。
     病棟行は1人1行に展開済みで、見出しセルを縦に結合し、
     行間を点線、セクションの区切りを二重線にする。
@@ -396,7 +396,7 @@ def _apply_weekly_appearance(excel_path, holidays=()):
                 max_lines = max(max_lines, str(value).count('\n') + 1)
         if row == 1:
             sheet.row_dimensions[row].height = 18
-        elif label.startswith(('化療AM', '化療PM', '監査')):
+        elif label.startswith('監査'):
             sheet.row_dimensions[row].height = 15
         elif not label:
             # 病棟の1人1行
@@ -413,8 +413,6 @@ def _apply_weekly_appearance(excel_path, holidays=()):
             cell = sheet.cell(row=row, column=column)
             if column == 1:
                 font_size = 10
-            elif label.startswith(('化療AM', '化療PM')):
-                font_size = 8
             else:
                 font_size = 11
             cell.font = Font(name='ＭＳ Ｐゴシック', size=font_size)
@@ -1751,12 +1749,15 @@ class CalendarCreator:
     def _format_weekly_layout(week_df):
         """週間表の行構成を実物のレイアウトに合わせる。
 
-        実物では、化療はAM・PMの2行に分かれて名前が「・」連結で
-        小さく表示され、病棟（1-2階・3階・4階・5階）は1人1行で
-        点線で区切られる。セクション見出しには人数などの注記が
-        付く。ここでは書き出し直前の表をその形に整える。
-        病棟の2行目以降は見出しを空欄にし、書式付けの段階で
-        見出しセルを縦に結合する。
+        化療と病棟（1-2階・3階・4階・5階）は1人1行の縦長表示で、
+        点線で区切られる（化療は #347 でAM・PM2行の「・」連結から
+        変更）。行数は病棟と同じ固定枠（化療は平日4名のため4行）
+        で、多い日があればその分だけ増やす。半休の人は全セクション
+        共通で、出勤する時間帯を名前の先頭に付ける（AM休なら
+        「PM＋名前」、PM休なら「AM＋名前」）。セクション見出しには
+        人数などの注記が付く。
+        2行目以降は見出しを空欄にし、書式付けの段階で見出しセルを
+        縦に結合する。
         """
         def lines(cell):
             if pd.isna(cell):
@@ -1800,45 +1801,43 @@ class CalendarCreator:
             "RI": "RI（納品、発注）",
             "DI": "DI等",
         }
-        ward_slots = {"1-2階": 3, "3階": 5, "4階": 5, "5階": 5}
+        ward_slots = {"化療": 4, "1-2階": 3, "3階": 5, "4階": 5, "5階": 5}
+
+        def half_day_display_name(name):
+            """半休の名前表示を全セクション共通で整える（#347）。
+
+            半休の人は出勤する時間帯を先頭に付ける。AM休は午後だけ
+            出勤するので「PM＋名前」、PM休は「AM＋名前」。すでに
+            AM/PM が付いている名前（土曜の化療・緩和回診など）は
+            二重に付けず、半休の注記だけ外す。
+            """
+            for half_off, period in (("（AM休）", "PM"), ("（PM休）", "AM")):
+                if half_off in name:
+                    cleaned = name.replace(half_off, "")
+                    if cleaned.startswith(("AM", "PM")):
+                        return cleaned
+                    return period + cleaned
+            return name
+
+        def convert_cell(cell):
+            """セル内の名前（改行連結）すべてに半休表示を適用する。"""
+            names = lines(cell)
+            if not names:
+                return cell
+            return "\n".join(half_day_display_name(name) for name in names)
 
         rows = []
         index = []
         for label in week_df.index:
-            if label == "化療":
-                # AM行はPMのみの人を除き、PM行はAMのみの人を除く。
-                # 名前は実物どおり「・」連結にする。
-                for period in ("AM", "PM"):
-                    values = []
-                    for column in week_df.columns:
-                        names = []
-                        for name in lines(week_df.loc[label, column]):
-                            if period == "AM" and (
-                                name.startswith("PM") or "（AM休）" in name
-                            ):
-                                continue
-                            if period == "PM" and (
-                                name.startswith("AM") or "（PM休）" in name
-                            ):
-                                continue
-                            cleaned = name
-                            for prefix in ("AM", "PM"):
-                                if cleaned.startswith(prefix):
-                                    cleaned = cleaned[len(prefix):]
-                                    break
-                            cleaned = cleaned.replace("（AM休）", "").replace(
-                                "（PM休）", ""
-                            )
-                            if cleaned not in names:
-                                names.append(cleaned)
-                        values.append("・".join(names) if names else None)
-                    rows.append(values)
-                    index.append(f"化療{period}")
-            elif label in ward_slots:
-                split = {
-                    column: lines(week_df.loc[label, column])
-                    for column in week_df.columns
-                }
+            if label in ward_slots:
+                split = {}
+                for column in week_df.columns:
+                    names = []
+                    for name in lines(week_df.loc[label, column]):
+                        display = half_day_display_name(name)
+                        if display not in names:
+                            names.append(display)
+                    split[column] = names
                 slot_count = max(
                     [ward_slots[label]] + [len(v) for v in split.values()]
                 )
@@ -1847,10 +1846,13 @@ class CalendarCreator:
                         split[column][slot] if slot < len(split[column]) else None
                         for column in week_df.columns
                     ])
-                    index.append(labels[label] if slot == 0 else "")
+                    index.append(
+                        labels.get(label, label) if slot == 0 else ""
+                    )
             else:
                 rows.append([
-                    week_df.loc[label, column] for column in week_df.columns
+                    convert_cell(week_df.loc[label, column])
+                    for column in week_df.columns
                 ])
                 index.append(labels.get(label, label))
         return pd.DataFrame(rows, index=index, columns=week_df.columns)
@@ -1957,7 +1959,7 @@ class CalendarCreator:
             # シフト表のクリーニングと整形
             week_df = CalendarCreator._cleanup_weekly_df(week_df = week_df,staff_info=staff_info,year=year,month=month)
             #書き出し用に整形する
-            #　行：調剤室、監査AM、監査PM、化療AM、化療PM、1-2階、３階、４階、５階、入退院センター、RI、医療安全・感染管理、DI等
+            #　行：調剤室、監査AM、監査PM、化療、1-2階、３階、４階、５階、入退院センター、RI、医療安全・感染管理、DI等
             # 列：日付（曜日）
             #　セル内：スタッフ名
             week_df = week_df.pivot_table(
