@@ -287,3 +287,42 @@ def test_weekly_chemo_vertical_layout(tmp_path):
     assert "AME" in values  # 調剤室・PM休
     assert "PMF" in values  # 4階・AM休
     assert not any("（AM休）" in v or "（PM休）" in v for v in values)
+
+
+def test_weekly_extra_section_row_for_sunday_hope_work(tmp_path):
+    """日曜に希望出勤し既存セクションに無い配置先は行を足す（#351）。"""
+    # 2026-12-08を祝日として扱い、12-07は平日
+    shift = pd.DataFrame(
+        {
+            "Name": ["A", "B", "C", "D"],
+            "日付": [8, 8, 8, 7],
+            "専属業務": ["部長", "部長", "調剤室", "部長"],
+            "兼務業務": ["", "", "", ""],
+            "当直": ["なし", "なし", "なし", "なし"],
+            "希望出勤": [True, False, True, True],
+        }
+    )
+    files = CalendarCreator.mk_weekly_shift_schedule(
+        shift,
+        2026,
+        12,
+        tmp_path,
+        holidays=[(datetime.date(2026, 12, 8), "祝日")],
+    )
+    sheet = openpyxl.load_workbook(files[0]).active
+    labels = {
+        str(sheet.cell(row=row, column=1).value or ""): row
+        for row in range(2, sheet.max_row + 1)
+    }
+    # 既存セクションに無い「部長」行が足され、日曜の希望出勤者Aだけ出る
+    assert "部長" in labels
+    sunday_column = next(
+        column for column in range(2, sheet.max_column + 1)
+        if "12月8日" in str(sheet.cell(row=1, column=column).value)
+    )
+    monday_column = next(
+        column for column in range(2, sheet.max_column + 1)
+        if "12月7日" in str(sheet.cell(row=1, column=column).value)
+    )
+    assert sheet.cell(row=labels["部長"], column=sunday_column).value == "A"
+    assert sheet.cell(row=labels["部長"], column=monday_column).value is None

@@ -1555,9 +1555,16 @@ class OncallConstraints(BaseConstraint):
         else:
             print("  ✓ 全日に希望者あり")
         
+        # 引き継ぎで固定された当直ペアは決定済みのため、
+        # 同フロア・異性などの検証対象から除く（#326）
+        fixed_pairs = self._fixed_oncall_pairs()
+
+        def _is_fixed_pair(day, staff_list):
+            return (day, frozenset(staff_list)) in fixed_pairs
+
         # 2.3同日の当直希望が同フロアの場合には競合として扱う
         for day, staff_list in daily_requests.items():
-            if len(staff_list) >= 2:
+            if len(staff_list) >= 2 and not _is_fixed_pair(day, staff_list):
                 floors = [self.staff.loc[staff, 'Floor'] for staff in staff_list]
                 if len(set(floors)) != len(floors):
                     raise ValueError(
@@ -1581,7 +1588,7 @@ class OncallConstraints(BaseConstraint):
         print("\n2.5. 同性ペアリングチェック:")
         gender_conflicts = []
         for day, staff_list in daily_requests.items():
-            if len(staff_list) >= 2:
+            if len(staff_list) >= 2 and not _is_fixed_pair(day, staff_list):
                 genders = [self.staff.loc[s, 'Sex'] for s in staff_list]
                 if len(set(genders)) > 1:
                     gender_conflicts.append((day, staff_list))
@@ -1599,7 +1606,7 @@ class OncallConstraints(BaseConstraint):
         # 2.6 同日希望者の同一フロア競合
         print("\n2.6. 同日希望者の同一フロア競合チェック:")
         for day, staff_list in daily_requests.items():
-            if len(staff_list) >= 2:
+            if len(staff_list) >= 2 and not _is_fixed_pair(day, staff_list):
                 floors = [self.staff.loc[staff, 'Floor'] for staff in staff_list]
                 if len(set(floors)) != len(floors):
                     raise ValueError(

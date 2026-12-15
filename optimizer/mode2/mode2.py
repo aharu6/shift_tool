@@ -612,6 +612,14 @@ class Mode2Optimizer:
                         if  optimizer._normalize_attendance_mark(attendance_value).endswith("◎") #
                         else "なし"
                     ),
+                    # 日曜・祝日に希望（出・AM出・PM出）で出勤したか（#351）。
+                    # 週間表で、既存セクションに無い配置先の行を足す判定に使う
+                    "希望出勤": optimizer.concurrent_constraints._hope_matches(
+                        optimizer.concurrent_constraints._get_hope_value(
+                            staff, day, default=7
+                        ),
+                        {1, 9, 10},
+                    ),
                 })
     
         weekly_dir = Path("result/weekly")

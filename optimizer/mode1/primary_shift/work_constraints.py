@@ -1059,6 +1059,8 @@ class WorkConstraints(BaseConstraint):
 
         #日曜日の出勤は可能な限り月1回までとする制約を追加
         sunday_holiday_penalties = self.add_sunday_holiday_work_constraints()
+        #日曜・祝日の主任は希望者を除き1名までとする制約を追加（#351）
+        self.add_sunday_holiday_manager_limit()
         #年末年始の出勤負担を前年と調整する制約を追加
         year_end_balance_penalties = self.add_year_end_balance_penalties()
 
@@ -3616,6 +3618,62 @@ class WorkConstraints(BaseConstraint):
                         )
                         penalties.append(ahead_var)
         return penalties
+
+    def add_sunday_holiday_manager_limit(self):
+        """日曜・祝日の主任は、希望者を除き1名までとする（#351）。
+
+        - 対象日は日曜・国民の祝日・年末年始（12/30・12/31・
+          1/1・1/2・1/3）。出勤人数の目標と同じ扱いにそろえる
+        - 数えるのは主任以上=True のスタッフのうち、その日に
+          出勤希望（出・AM出・PM出）も当直希望（◎）も出して
+          いない人。希望を出した主任はカウントから除く
+        - 出勤と当直のどちらかがある日を1名と数える。希望なしで
+          当直に割り当てられた主任も数に入れる
+        - 外来スタッフ（担当業務16）は対象外。本ツールでは全日
+          出勤扱いのため
+        - 12月からの引き継ぎで固定された勤務は決定済みのため
+          カウントから除く（#326）
+        - ハード制約。実データで厳しすぎる場合はソフト制約＋
+          レポート記載へ変更する（2026-12-15 決定）
+        """
+        # 希望として数える値: 出(1)・当直(8)・AM出(9)・PM出(10)
+        request_hopes = {1, 8, 9, 10}
+        carryover = self._get_carryover_fixed_attendance()
+        for day in range(1, self.days + 1):
+            is_sunday_or_holiday = (
+                self._get_weekday(day) == 6
+                or self._is_holiday(day)
+                or self._is_year_end_holiday_date(self._get_date(day))
+            )
+            if not is_sunday_or_holiday:
+                continue
+            counted_vars = []
+            for staff in self.staff.index:
+                if not self._is_enabled_value(
+                    self._get_staff_column_value(staff, '主任以上')
+                ):
+                    continue
+                if 16 in self.eligible_sections.get(staff, []):
+                    continue
+                if (staff, day) in carryover:
+                    continue
+                hope_value = self._get_hope_value(staff, day, default=7)
+                if self._hope_matches(hope_value, request_hopes):
+                    continue
+                work_var = self._get_work_day_var(staff, day)
+                oncall_var = self._get_oncall_day_var(staff, day)
+                if oncall_var is None:
+                    counted_vars.append(work_var)
+                    continue
+                duty_var = self.model.NewBoolVar(
+                    f'sunday_holiday_manager_duty_{staff}_{day}'
+                )
+                self.model.AddMaxEquality(
+                    duty_var, [work_var, oncall_var]
+                )
+                counted_vars.append(duty_var)
+            if len(counted_vars) > 1:
+                self.model.Add(sum(counted_vars) <= 1)
 
     def write_sunday_holiday_report(self, solver, output_path):
         """最適化結果を日曜・祝日の均一化ルールと突き合わせて検証し、
