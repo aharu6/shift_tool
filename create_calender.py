@@ -1990,7 +1990,59 @@ class CalendarCreator:
                 section for section in other_sections
                 if section in week_df.index
             ]
+            # 日曜・祝日に希望（出・AM出・PM出）で出勤し、配置先が
+            # 既存セクションに無い場合は、配置先ごとに行を足す（#351）。
+            # 既存セクションへの配置はその行にだけ記載し、足す行には
+            # 書かない。当直希望だけの人は名前末尾の◎で分かるため対象外。
+            extra_sections = []
+            source_week = df_result[
+                df_result['日付_曜日'].isin(date_columns)
+            ]
+            holiday_dates = {
+                holiday[0] if isinstance(holiday, tuple) and holiday
+                else holiday
+                for holiday in holidays or []
+            }
+            if '希望出勤' in source_week.columns:
+                for _, row in source_week.iterrows():
+                    section = str(row['専属業務']).strip()
+                    if (
+                        not row['希望出勤']
+                        or section in row_order
+                        or section in other_sections
+                        or section in {'休み', '休', '明け', '外来', ''}
+                    ):
+                        continue
+                    date = row['日付_datetime']
+                    if (
+                        date.weekday() != 6
+                        and date.date() not in holiday_dates
+                    ):
+                        continue
+                    if section not in extra_sections:
+                        extra_sections.append(section)
+            row_order += extra_sections
             week_df = week_df.reindex(row_order)
+            # 足した行は日曜・祝日の希望出勤者だけを表示する（#351）。
+            # 同じ配置先でも希望でない人や平日の名前は表示しないため、
+            # セルを希望出勤者の名前だけで作り直す
+            if extra_sections:
+                for section in extra_sections:
+                    for column in week_df.columns:
+                        names = source_week[
+                            (source_week['専属業務'] == section)
+                            & (source_week['日付_曜日'] == column)
+                            & (source_week['希望出勤'])
+                            & (
+                                (source_week['日付_datetime'].dt.weekday == 6)
+                                | source_week['日付_datetime'].dt.date.isin(
+                                    holiday_dates
+                                )
+                            )
+                        ]['Name'].tolist()
+                        week_df.loc[section, column] = (
+                            '\n'.join(names) if names else None
+                        )
 
             # 「課長業務」は、その週に担当者がいなければ行自体を出さない（#212）
             if '課長業務' in week_df.index and week_df.loc['課長業務'].apply(
