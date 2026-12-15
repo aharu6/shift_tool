@@ -19,6 +19,8 @@ import pytest
 
 from optimizer.mode4.app import (
     apply_editor_changes,
+    build_column_config,
+    floor_options,
     build_record,
     coerce_cell_value,
     filter_indices,
@@ -374,3 +376,36 @@ def test_value_options_lists_values_and_unset():
         VALUE_ALL, 18, 29, VALUE_UNSET,
     ]
     assert value_options(records, "RI優先度") == [VALUE_ALL, VALUE_UNSET]
+
+
+# ---------- Floor列のドロップダウン化（#360） ----------
+
+
+def test_floor_options_come_from_floor_mapping():
+    """選択肢は FLOOR_MAPPING のキーそのままで、追加に自動追随する。"""
+    from config.floor_mapping import FLOOR_MAPPING
+
+    assert floor_options() == list(FLOOR_MAPPING)
+    assert floor_options([]) == list(FLOOR_MAPPING)
+
+
+def test_floor_options_keep_existing_variant_values():
+    """既存レコードの表記ゆれは選択肢に残し、保存で消えないようにする。"""
+    records = [{"Floor": "３階", "Floor2": None, "Floor3": "調剤室"}]
+    options = floor_options(records)
+    assert options[-2:] == ["３階", "調剤室"]
+    # 正規の値は重複して増えない
+    assert floor_options([{"Floor": "調剤"}]).count("調剤") == 1
+
+
+def test_build_column_config_floor_columns_are_selectbox():
+    """Floor系3列は選択式で、Floor2・Floor3は空欄（None）も選べる。"""
+    config = build_column_config([{"Floor": "３階"}])
+    for name in ("Floor", "Floor2", "Floor3"):
+        column = config[name]
+        assert column["type_config"]["type"] == "selectbox"
+    floor_opts = config["Floor"]["type_config"]["options"]
+    assert "調剤" in floor_opts and "３階" in floor_opts
+    assert None not in floor_opts
+    for name in ("Floor2", "Floor3"):
+        assert config[name]["type_config"]["options"][0] is None
