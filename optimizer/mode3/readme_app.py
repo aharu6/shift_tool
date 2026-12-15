@@ -1,10 +1,10 @@
 """README閲覧専用のStreamlitアプリ（#207）。
 
 起動方法（リポジトリのルートで）:
-    .venv/bin/python -m streamlit run readme_app.py
+    .venv/bin/python -m streamlit run optimizer/mode3/readme_app.py
 
 main.py のモード3からもこのアプリが起動される。
-スタッフ条件の編集アプリ（staff_conditions/app.py）とは別アプリに
+スタッフ条件の編集アプリ（optimizer/mode4/app.py）とは別アプリに
 してあり、READMEはここから参照する、と参照先が一意に決まるように
 している。
 
@@ -15,7 +15,9 @@ from pathlib import Path
 
 import streamlit as st
 
-README_PATH = Path(__file__).resolve().parent / "README.md"
+# このファイルは optimizer/mode3/ にあるため、README.md は2つ上の
+# リポジトリルートにある。
+README_PATH = Path(__file__).resolve().parents[2] / "README.md"
 
 
 def main():

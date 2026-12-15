@@ -71,13 +71,16 @@ def _print_fairness_summary(df_result: pd.DataFrame):
         oncall_diff = oncall_max - oncall_min
         print(f"当直回数 max={oncall_max} min={oncall_min} diff={oncall_diff}")
 
-README_APP_PATH = Path(__file__).resolve().parent / "readme_app.py"
+README_APP_PATH = (
+    Path(__file__).resolve().parent / "optimizer" / "mode3" / "readme_app.py"
+)
 
 
 def _readme_viewer_command():
     """README閲覧用Streamlitアプリの起動コマンド（引数リスト）を返す。
 
-    スタッフ条件の編集アプリとは別アプリ（readme_app.py）を起動する。
+    スタッフ条件の編集アプリとは別アプリ（optimizer/mode3/readme_app.py）を
+    起動する。
     スタッフ条件アプリ内に組み込むと、利用者がREADMEの参照先を
     迷うため、あえて専用アプリにしている（#207）。
     """
@@ -99,7 +102,7 @@ def show_readme():
 
 
 STAFF_CONDITIONS_APP_PATH = (
-    Path(__file__).resolve().parent / "staff_conditions" / "app.py"
+    Path(__file__).resolve().parent / "optimizer" / "mode4" / "app.py"
 )
 
 

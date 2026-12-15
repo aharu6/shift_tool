@@ -5,6 +5,6 @@
 # このファイルは、uv を使わずに個別インストールする場合の
 # 参照用として残している（バージョンは pyproject.toml と一致）。
 #
-# .venv/bin/python -m streamlit run staff_conditions/app.py
-# ※ Windows では.venv\Scripts\python.exe -m streamlit run staff_conditions\app.py
+# .venv/bin/python -m streamlit run optimizer/mode4/app.py
+# ※ Windows では.venv\Scripts\python.exe -m streamlit run optimizer\mode4\app.py
 streamlit==1.67.0

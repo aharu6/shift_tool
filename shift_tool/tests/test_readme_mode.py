@@ -1,6 +1,6 @@
 """README閲覧モード（モード3、#207）のテスト。
 
-モード3を選ぶと、README専用のStreamlitアプリ（readme_app.py）が
+モード3を選ぶと、README専用のStreamlitアプリ（optimizer/mode3/readme_app.py）が
 起動すること、およびシフト作成やスタッフ条件JSONの作成が
 走らないことを確認する。アプリ本体は Streamlit の AppTest で
 実際に実行して表示内容を確かめる。
@@ -41,7 +41,9 @@ def test_readme_app_renders_readme():
     """readme_app.py を実行すると README の内容が表示される。"""
     from streamlit.testing.v1 import AppTest
 
-    app = AppTest.from_file(str(REPO_ROOT / "readme_app.py")).run()
+    app = AppTest.from_file(
+        str(REPO_ROOT / "optimizer" / "mode3" / "readme_app.py")
+    ).run()
     assert not app.exception
     assert not app.error
     rendered = "\n".join(element.value for element in app.markdown)

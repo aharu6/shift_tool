@@ -38,12 +38,13 @@ r"""スタッフ条件 編集用Webアプリ（Streamlit）。
     行われる（convert_staff_conditions.py 側で実装済み）ため、
     このアプリで編集した内容が main.py の起動で上書きされることはない。
 
-【起動方法】リポジトリのルートで実行する（詳細は requirements-app.txt）。
-    .venv/bin/python -m streamlit run staff_conditions/app.py
+【起動方法】リポジトリのルートで実行する
+    （詳細は staff_conditions/requirements-app.txt）。
+    .venv/bin/python -m streamlit run optimizer/mode4/app.py
     ※ Windows では .venv\Scripts\python.exe に読み替える。
 
 【読み込むファイル】
-    同じフォルダの staff_conditions.json（実データ）があればそれを、
+    staff_conditions/ フォルダの staff_conditions.json（実データ）があればそれを、
     無ければ staff_conditions_sample.json（ダミー3名）を読み込む。
     保存は常に staff_conditions.json へ行う（サンプル表示中に保存すると、
     その内容で実データのファイルが作られる）。
@@ -51,53 +52,40 @@ r"""スタッフ条件 編集用Webアプリ（Streamlit）。
 """
 
 import math
+import sys
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-# streamlit run では、このファイルのあるフォルダ（staff_conditions/）が
-# import の探索パスに入るため、同じフォルダのモジュールを直接 import できる。
-# リポジトリルートから実行された場合に備えて、パッケージ経由の import も試す。
-try:
-    from convert_staff_conditions import (
-        DEFAULT_FOLDER as XLSX_FOLDER,
-        append_missing_months_from_xlsx,
-        create_staff_conditions_json_all_months,
-    )
-    from staff_conditions_json import (
-        COLUMNS,
-        COLUMN_NAMES,
-        MIN_RETENTION_MONTHS,
-        ensure_next_month_records,
-        load_retention_months,
-        load_staff_conditions,
-        normalize_name,
-        prune_old_staff_records,
-        save_retention_months,
-        save_staff_conditions,
-    )
-except ImportError:  # pragma: no cover - 実行形態によるフォールバック
-    from staff_conditions.convert_staff_conditions import (
-        DEFAULT_FOLDER as XLSX_FOLDER,
-        append_missing_months_from_xlsx,
-        create_staff_conditions_json_all_months,
-    )
-    from staff_conditions.staff_conditions_json import (
-        COLUMNS,
-        COLUMN_NAMES,
-        MIN_RETENTION_MONTHS,
-        ensure_next_month_records,
-        load_retention_months,
-        load_staff_conditions,
-        normalize_name,
-        prune_old_staff_records,
-        save_retention_months,
-        save_staff_conditions,
-    )
+# このファイルは optimizer/mode4/ にある。streamlit run では
+# このファイルのあるフォルダが import の探索パスに入るため、
+# リポジトリルートを明示的に追加して staff_conditions パッケージを
+# import できるようにする。
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-# このファイルと同じフォルダを基準に、読み書き先のJSONを決める。
-BASE_DIR = Path(__file__).resolve().parent
+from staff_conditions.convert_staff_conditions import (
+    DEFAULT_FOLDER as XLSX_FOLDER,
+    append_missing_months_from_xlsx,
+    create_staff_conditions_json_all_months,
+)
+from staff_conditions.staff_conditions_json import (
+    COLUMNS,
+    COLUMN_NAMES,
+    MIN_RETENTION_MONTHS,
+    ensure_next_month_records,
+    load_retention_months,
+    load_staff_conditions,
+    normalize_name,
+    prune_old_staff_records,
+    save_retention_months,
+    save_staff_conditions,
+)
+
+# 読み書き先のJSONは staff_conditions/ フォルダにある。
+BASE_DIR = REPO_ROOT / "staff_conditions"
 REAL_JSON_PATH = BASE_DIR / "staff_conditions.json"
 SAMPLE_JSON_PATH = BASE_DIR / "staff_conditions_sample.json"
 

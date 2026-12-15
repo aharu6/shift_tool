@@ -1,4 +1,4 @@
-"""スタッフ条件編集アプリ（staff_conditions/app.py）の部品テスト。
+"""スタッフ条件編集アプリ（optimizer/mode4/app.py）の部品テスト。
 
 画面（Streamlit）そのものではなく、画面から切り離せる処理
 （セル値の型変換・編集内容の反映・絞り込み・並べ替え・保存前の
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from staff_conditions.app import (
+from optimizer.mode4.app import (
     apply_editor_changes,
     build_record,
     coerce_cell_value,
@@ -32,7 +32,9 @@ from staff_conditions.staff_conditions_json import (
     dummy_staff_list,
 )
 
-APP_PATH = Path(__file__).resolve().parents[2] / "staff_conditions" / "app.py"
+APP_PATH = (
+    Path(__file__).resolve().parents[2] / "optimizer" / "mode4" / "app.py"
+)
 
 
 # ---------- coerce_cell_value（セル値の型変換） ----------
@@ -300,7 +302,7 @@ def test_filter_flag_columns_are_all_bool_columns():
 
     RIはFloorで管理する仕様（#321）のため、フラグには含めない。
     """
-    from staff_conditions.app import COLUMN_DEFS, FILTER_FLAG_COLUMNS
+    from optimizer.mode4.app import COLUMN_DEFS, FILTER_FLAG_COLUMNS
 
     assert len(FILTER_FLAG_COLUMNS) == 13
     for name in FILTER_FLAG_COLUMNS:
@@ -331,7 +333,7 @@ def test_filter_by_sync_value():
 
     ダミーデータでは同期変数は山田=29、佐藤=18、鈴木=未設定。
     """
-    from staff_conditions.app import VALUE_UNSET
+    from optimizer.mode4.app import VALUE_UNSET
 
     records = dummy_staff_list()
     assert filter_indices(records, "", "すべて", sync_value=29) == [0]
@@ -343,7 +345,7 @@ def test_filter_by_sync_value():
 
 def test_filter_by_ri_priority_unset():
     """RI優先度も値・未設定で絞れる（ダミーは全員未設定）。"""
-    from staff_conditions.app import VALUE_UNSET
+    from optimizer.mode4.app import VALUE_UNSET
 
     records = dummy_staff_list()
     assert filter_indices(
@@ -365,7 +367,7 @@ def test_filter_combines_flags_and_values():
 
 def test_value_options_lists_values_and_unset():
     """値の選択肢は「すべて＋値の昇順＋未設定（あれば）」になる。"""
-    from staff_conditions.app import VALUE_ALL, VALUE_UNSET, value_options
+    from optimizer.mode4.app import VALUE_ALL, VALUE_UNSET, value_options
 
     records = dummy_staff_list()
     assert value_options(records, "同期変数") == [

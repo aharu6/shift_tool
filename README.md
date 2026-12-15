@@ -211,12 +211,13 @@ mode1は週次Excelを出力しません。mode2の求解に成功すると `res
 ```text
 shift_tool/
 ├── main.py
-├── readme_app.py
 ├── create_calender.py
 ├── get_previous_data.py
 ├── optimizer/
 │   ├── mode1/
 │   ├── mode2/
+│   ├── mode3/（README閲覧アプリ）
+│   ├── mode4/（スタッフ条件編集アプリ）
 │   └── method/
 ├── config/
 │   ├── sections.py
@@ -226,7 +227,6 @@ shift_tool/
 │   ├── mk_requests.py
 │   └── meeting_constraints.py
 ├── staff_conditions/
-│   ├── app.py
 │   ├── staff_conditions.json
 │   └── ...
 ├── result/
