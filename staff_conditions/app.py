@@ -861,6 +861,11 @@ def main() -> None:
                 st.success(f"{json_path.name} を読み込み直しました")
 
     # --- 表（データエディタ） ---
+    st.caption(
+        f"チェックボックスの扱いについて:   \n"
+        f"・チェックが入っている=True   \n"
+        f"・チェックが入っていない=False   \n"
+            )
     view_indices = filter_indices(
         records, keyword, floor, month, flags, sync_value, ri_priority
     )
