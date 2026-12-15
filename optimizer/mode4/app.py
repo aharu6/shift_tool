@@ -13,7 +13,7 @@ r"""スタッフ条件 編集用Webアプリ（Streamlit）。
       スタッフ条件.xlsx を可能な限りすべて読み込み、月ごとのレコードを
       作成する（ファイル名から年月が読めないものは取り込まない）
     - 表のセルを直接編集できる（型に合った入力欄: 真偽値はチェックボックス、
-      数値は数値入力、Sex は M/F の選択式）
+      数値は数値入力、Sex は M/F、Floor 系はフロア名の選択式）
     - 行の追加・削除（表の左端の操作から行える）
     - 列名を指定した並べ替え（未設定のセルは昇順・降順どちらでも最後に残る）
     - 名前（Name・表示名・旧姓）やフロアでの絞り込み表示。
@@ -66,6 +66,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from config.floor_mapping import FLOOR_MAPPING
 from staff_conditions.convert_staff_conditions import (
     DEFAULT_FOLDER as XLSX_FOLDER,
     append_missing_months_from_xlsx,
@@ -435,14 +436,42 @@ def _frame_bool_value(value):
     raise ValueError(f"真偽値に変換できない値です: {value!r}")
 
 
-def build_column_config():
+def floor_options(records=None):
+    """Floor・Floor2・Floor3 のドロップダウン選択肢を返す（#360）。
+
+    選択肢は config/floor_mapping.py の FLOOR_MAPPING のキーで、
+    そこに追加すれば選択肢にも自動で増える。表記ゆれを防ぐため
+    自由入力にはしない。
+
+    ただし既存レコードに選択肢にない値（過去の表記ゆれ）が
+    入っている場合は、その値も選択肢の末尾に含める。含めないと
+    ドロップダウン化したときにそのセルが空欄表示になり、
+    保存で値が消えてしまう恐れがあるため。表記ゆれは後から
+    ドロップダウンで正しい表記に直せる。
+    """
+    options = list(FLOOR_MAPPING)
+    for record in records or []:
+        for name in FLOOR_COLUMNS:
+            value = record.get(name)
+            if value and value not in options:
+                options.append(value)
+    return options
+
+
+def build_column_config(records=None):
     """データエディタの列ごとの入力欄設定を作る。
 
     列の型に合わせて、真偽値はチェックボックス、数値は数値入力、
-    Sex は M/F の選択式、それ以外は文字列入力にする。
-    型と違う値（例: 数値列への文字入力）が入りにくくなる。
+    Sex は M/F の選択式、Floor・Floor2・Floor3 はフロア名の
+    ドロップダウン（#360、表記ゆれ防止）、それ以外は文字列入力に
+    する。型と違う値（例: 数値列への文字入力）が入りにくくなる。
+
+    records は既存レコードの一覧で、Floor 系の選択肢に既存の
+    表記ゆれを含めるために使う（floor_options 参照）。
+    Floor2・Floor3 は兼務なし（空欄）も選べるよう None を含める。
     """
     config = {}
+    floors = floor_options(records)
     for column in COLUMNS:
         name = column["name"]
         if column["type"] == "bool":
@@ -454,6 +483,11 @@ def build_column_config():
         elif name == "Sex":
             config[name] = st.column_config.SelectboxColumn(
                 name, options=["M", "F"]
+            )
+        elif name in FLOOR_COLUMNS:
+            options = floors if name == "Floor" else [None, *floors]
+            config[name] = st.column_config.SelectboxColumn(
+                name, options=options
             )
         else:
             config[name] = st.column_config.TextColumn(name)
@@ -869,7 +903,7 @@ def main() -> None:
         num_rows="dynamic",
         hide_index=True,
         width="stretch",
-        column_config=build_column_config(),
+        column_config=build_column_config(records),
     )
     # 次回の反映で使うため、表示中の行と全体の対応を覚えておく。
     st.session_state["editor_key"] = editor_key
