@@ -1,6 +1,6 @@
 """スタッフ条件アプリ起動モード（モード4、#305）のテスト。
 
-モード4を選ぶと、スタッフ条件編集アプリ（staff_conditions/app.py）が
+モード4を選ぶと、スタッフ条件編集アプリ（optimizer/mode4/app.py）が
 Streamlit で起動すること、およびシフト作成や main.py 側のスタッフ条件
 JSON作成が走らないことを確認する。起動方式はモード3（README閲覧）と
 そろえている。
@@ -20,7 +20,7 @@ def test_staff_conditions_app_command_points_to_staff_app():
     assert command[1:4] == ["-m", "streamlit", "run"]
     app_path = Path(command[4])
     assert app_path.name == "app.py"
-    assert app_path.parent.name == "staff_conditions"
+    assert app_path.parent.name == "mode4"
     assert app_path.exists()
 
 
