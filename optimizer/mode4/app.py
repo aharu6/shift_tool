@@ -368,6 +368,77 @@ def sort_records(records, column_name, ascending):
     return with_value + without_value
 
 
+# 表示順一括設定で使うFloorグループ順（#363）。
+# mode1月間表の並び（create_calender.py の _FLOOR_GROUP_ORDER）と
+# 同じ順序を、フロア名で表したもの。
+DISPLAY_ORDER_FLOOR_GROUPS = (
+    "部長", "化療", "課長", "DI", "1-2", "3", "4", "5", "調剤", "外来",
+)
+
+
+def assign_display_order(records, month):
+    """表示順を一括設定した新しいレコード一覧を返す（#363）。
+
+    対象は表示中の年月（month）のレコード。month が "すべて" の
+    ときは年月ごとに、"未設定" のときは年月未設定のレコードに
+    対して、それぞれ一括設定する。対象外のレコードはそのまま。
+
+    並びは mode1 月間表と同じ規則:
+        1. Floorグループ順（DISPLAY_ORDER_FLOOR_GROUPS）
+        2. グループ内は主任以上が先頭
+        3. 次いで同期変数の降順（空欄は後ろ）
+        4. 同条件では元の並びを保つ
+    この順に表示順を 10、20、30… と10刻みで全員通しに振る。
+    10刻みなのは、後から間に人を差し込めるようにするため。
+    フロアごとに振ると別フロア間で番号が被り、mode2月間表で
+    フロアが混ざって見える恐れがあるため、全員通しにする。
+    グループ順に無いFloorの人は最後に回す。
+    既存の表示順は上書きする。
+    """
+    result = [dict(record) for record in records]
+
+    def target_months():
+        if month == MONTH_ALL:
+            return sorted(
+                {r.get("年月") for r in result if r.get("年月")}
+            ) + ([None] if any(
+                r.get("年月") is None for r in result
+            ) else [])
+        if month == MONTH_UNSET:
+            return [None]
+        return [month]
+
+    def sort_key(item):
+        position, record = item
+        floor = record.get("Floor")
+        group_rank = (
+            DISPLAY_ORDER_FLOOR_GROUPS.index(floor)
+            if floor in DISPLAY_ORDER_FLOOR_GROUPS
+            else len(DISPLAY_ORDER_FLOOR_GROUPS)
+        )
+        senior_rank = 0 if record.get("主任以上") in (True, 1, 1.0) else 1
+        sync = record.get("同期変数")
+        sync_rank, sync_value = 1, 0.0
+        if not isinstance(sync, bool):
+            try:
+                if sync is not None:
+                    sync_rank, sync_value = 0, -float(sync)
+            except (TypeError, ValueError):
+                pass
+        return (group_rank, senior_rank, sync_rank, sync_value, position)
+
+    for target in target_months():
+        indices = [
+            i for i, r in enumerate(result) if r.get("年月") == target
+        ]
+        ordered = sorted(
+            ((i, result[i]) for i in indices), key=sort_key
+        )
+        for rank, (index, _record) in enumerate(ordered, start=1):
+            result[index]["表示順"] = rank * 10
+    return result
+
+
 def prepare_records_for_save(records):
     """保存用にレコード一覧を整えて返す。
 
@@ -854,6 +925,18 @@ def main() -> None:
             )
             _reset_editor()
             records = st.session_state["records"]
+        if st.button("表示順を一括設定"):
+            _apply_pending()
+            st.session_state["records"] = assign_display_order(
+                st.session_state["records"], month
+            )
+            _reset_editor()
+            records = st.session_state["records"]
+            st.success(
+                "表示順を一括設定しました"
+                "（mode1と同じ並びで10刻み）。"
+                "保存するには「ファイルに保存」を押してください"
+            )
         if st.button("ファイルに保存"):
             _apply_pending()
             prepared = prepare_records_for_save(st.session_state["records"])
