@@ -19,6 +19,7 @@ import pytest
 
 from optimizer.mode4.app import (
     apply_editor_changes,
+    apply_preview_order,
     assign_display_order,
     build_column_config,
     floor_options,
@@ -27,6 +28,7 @@ from optimizer.mode4.app import (
     filter_indices,
     month_options,
     prepare_records_for_save,
+    preview_order,
     records_to_frame,
     sort_records,
 )
@@ -467,3 +469,38 @@ def test_assign_display_order_all_months_each():
     ]
     result = assign_display_order(records, "すべて")
     assert [r["表示順"] for r in result] == [10, 10]
+
+
+def test_preview_order_shows_mode1_and_mode2_orders():
+    """プレビューはmode1とmode2の並びを順位ごとに返す（#371）。"""
+    records = [
+        {"Name": "一般・同期18", "年月": "2026-12", "Floor": "3",
+         "主任以上": False, "同期変数": 18, "表示順": None},
+        {"Name": "主任・同期9", "年月": "2026-12", "Floor": "3",
+         "主任以上": True, "同期変数": 9, "表示順": None},
+        {"Name": "外来・表示順1", "年月": "2026-12", "Floor": "外来",
+         "主任以上": False, "同期変数": 30, "表示順": 1},
+        {"Name": "別月", "年月": "2027-01", "Floor": "3",
+         "主任以上": False, "同期変数": 99, "表示順": 1},
+    ]
+    frame = preview_order(records, "2026-12")
+    # mode1: Floorグループ内は主任が先、外来は最後
+    assert frame["mode1月間表の並び"].iloc[0].startswith("主任・同期9")
+    assert frame["mode1月間表の並び"].iloc[2].startswith("外来・表示順1")
+    # mode2: 表示順がある人が先頭
+    assert frame["mode2月間表・週間表の並び"].iloc[0].startswith("外来・表示順1")
+    assert list(frame["順位"]) == [1, 2, 3]
+
+
+def test_apply_preview_order_renumbers_display_order():
+    """決めた並びに合わせて表示順が10刻みで振り直される（#371）。"""
+    records = [
+        {"Name": "A", "年月": "2026-12", "表示順": 10},
+        {"Name": "B", "年月": "2026-12", "表示順": 20},
+        {"Name": "C", "年月": "2026-12", "表示順": 30},
+        {"Name": "A", "年月": "2027-01", "表示順": 10},
+    ]
+    result = apply_preview_order(records, "2026-12", ["C", "A", "B"])
+    assert [r["表示順"] for r in result] == [20, 30, 10, 10]
+    # 元のレコードは書き換えない
+    assert records[0]["表示順"] == 10
