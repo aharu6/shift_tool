@@ -59,3 +59,23 @@ def test_unlisted_floor_goes_after_listed_groups():
     ])
     names = list(staff.index)
     assert _sort_staff_names_for_display(names, staff) == ["外来C", "入退院"]
+
+
+def test_display_order_prioritized_within_floor_group():
+    """グループ内では表示順の昇順が主任・同期変数より優先される（#369）。"""
+    staff = _staff([
+        {"Name": "主任", "Floor": 8, "主任以上": True,
+         "同期変数": 9, "表示順": None},
+        {"Name": "表示順20", "Floor": 8, "主任以上": False,
+         "同期変数": 1, "表示順": 20},
+        {"Name": "表示順10", "Floor": 8, "主任以上": False,
+         "同期変数": 0, "表示順": 10},
+        {"Name": "外来", "Floor": 9, "主任以上": False,
+         "同期変数": 9, "表示順": 1},
+    ])
+    names = list(staff.index)
+    # 調剤グループ内は表示順10→20→未設定の主任。
+    # 外来は表示順1でもグループ順で調剤の後ろのまま。
+    assert _sort_staff_names_for_display(names, staff) == [
+        "表示順10", "表示順20", "主任", "外来",
+    ]
