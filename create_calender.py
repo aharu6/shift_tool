@@ -398,6 +398,9 @@ def _apply_weekly_appearance(excel_path, holidays=()):
             sheet.row_dimensions[row].height = 18
         elif label.startswith('監査'):
             sheet.row_dimensions[row].height = 15
+        elif label == 'その他':
+            # 最下段のまとめ行は小さいフォントに合わせる（#372）
+            sheet.row_dimensions[row].height = max(15, max_lines * 12)
         elif not label:
             # 病棟の1人1行
             sheet.row_dimensions[row].height = 15
@@ -411,7 +414,11 @@ def _apply_weekly_appearance(excel_path, holidays=()):
         in_ward = row > 1 and (not label or next_label == '')
         for column in range(1, max_column + 1):
             cell = sheet.cell(row=row, column=column)
-            if column == 1:
+            if label == 'その他':
+                # 最下段のまとめ行はフォントを小さくする（#372）。
+                # 中央揃えは全セル共通の設定で付く
+                font_size = 9
+            elif column == 1:
                 font_size = 10
             else:
                 font_size = 11
@@ -1985,21 +1992,19 @@ class CalendarCreator:
             )
             week_df = week_df.reindex(columns=date_columns)
 
-            # 以前は下記のセクションを全て「その他」行にまとめていたが、
-            # セクションごとに独立した行で表示する（#212）。
-            # 行見出しがセクション名になるため、セル内への
-            # セクション名の接頭辞（旧 _add_section_name）も不要になった。
-            # 兼務業務のうち、「臨床薬剤課会議」は参加者多数のため
+            # 下記のセクションは専用の行を作らず、最下段の「その他」行に
+            # 「業務名:Name1,Name2」の形でまとめて表示する（#372）。
+            # 兼務業務のうち、「臨床薬剤課会議」と「役職者会議」は
             # 表には表示しない、other_sectionsにも含めない
-            other_sections = ['緩和回診','緩和回診(専任)','ポリファーマシーチーム','認知症せん妄ラウンド','心不全回診','NST回診','実習','マスター管理','医薬品安全使用WG','役職者会議','学会','研修','ICT回診','薬審']
+            other_sections = ['緩和回診','緩和回診(専任)','ポリファーマシーチーム','認知症せん妄ラウンド','心不全回診','NST回診','実習','マスター管理','医薬品安全使用WG','学会','研修','ICT回診','薬審']
 
             # 「外来」行は当直者の名前のみ記載されるため、表示名にその旨を補足する
             week_df = week_df.rename(index={'外来': '外来（当直記載のみ）'})
 
             #行の順番を固定
             #指定した行だけ出力されるので、「休み」や「明け」は出力されない
-            #末尾には other_sections のうち表に存在するセクションを、
-            #それぞれ独立した行として other_sections の定義順に並べる（#212）
+            #末尾には other_sections のうち表に存在するセクションを並べ、
+            #書き出し前に最下段の「その他」行へまとめる（#372）
             row_order = ['調剤室','監査_AM','監査_PM','化療','1-2階','3階','4階','5階','入退院センター','RI','医療安全・感染管理','AST','DI','課長業務','課長','感染管理,AST','外来（当直記載のみ）']
             row_order += [
                 section for section in other_sections
@@ -2025,7 +2030,7 @@ class CalendarCreator:
                         not row['希望出勤']
                         or section in row_order
                         or section in other_sections
-                        or section in {'休み', '休', '明け', '外来', ''}
+                        or section in {'休み', '休', '明け', '外来', '役職者会議', ''}
                     ):
                         continue
                     date = row['日付_datetime']
@@ -2070,6 +2075,30 @@ class CalendarCreator:
             # 時短の監査者には補充者を併記する（#311）
             week_df = _add_jitan_audit_supplements(week_df)
             week_df = CalendarCreator._format_weekly_layout(week_df)
+            # other_sections は専用行にせず、最下段の「その他」行に
+            # 「業務名:Name1,Name2」の形でまとめる（#372）。
+            # 名前同士は「,」でつなぎ、業務が変わるごとに改行する。
+            # 半休表示（AM/PM接頭辞）を済ませてからまとめるため、
+            # 行構成の整形の後に行う
+            present_others = [
+                section for section in other_sections
+                if section in week_df.index
+            ]
+            if present_others:
+                summary = {}
+                for column in week_df.columns:
+                    entries = []
+                    for section in present_others:
+                        cell = week_df.loc[section, column]
+                        names = [
+                            line for line in str(cell).split('\n')
+                            if not pd.isna(cell) and line.strip()
+                        ]
+                        if names:
+                            entries.append(f"{section}:{','.join(names)}")
+                    summary[column] = '\n'.join(entries) if entries else None
+                week_df = week_df.drop(index=present_others)
+                week_df.loc['その他'] = pd.Series(summary)
             week_file = weekly_dir / f"Shift_week_{year}_{month:02d}_week{week_num}.xlsx"
             week_df.to_excel(week_file, index=True)
             # 折り返し（#218）に加え、フォント・列幅・罫線などを整える

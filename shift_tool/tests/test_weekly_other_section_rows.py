@@ -10,31 +10,29 @@ import pandas as pd
 from create_calender import CalendarCreator
 
 
-def test_weekly_other_sections_become_separate_rows(tmp_path):
-    """「その他」行が無く、対象セクションがそれぞれ独立した行になる。"""
+def test_weekly_other_sections_collapsed_into_bottom_row(tmp_path):
+    """対象業務は専用行ではなく最下段の「その他」行にまとまる。"""
     data = pd.DataFrame({
-        "Name": ["A", "B", "C"],
-        "日付": [1, 1, 1],
-        "専属業務": ["調剤室", "4階", "学会"],
-        "兼務業務": ["緩和回診", "NST回診", ""],
-        "当直": ["なし", "なし", "なし"],
+        "Name": ["A", "B", "C", "D", "E"],
+        "日付": [1, 1, 1, 1, 1],
+        "専属業務": ["調剤室", "4階", "学会", "調剤室", "調剤室"],
+        "兼務業務": ["緩和回診", "NST回診", "", "NST回診", "役職者会議"],
+        "当直": ["なし"] * 5,
     })
 
     files = CalendarCreator.mk_weekly_shift_schedule(data, 2026, 6, tmp_path)
 
     assert len(files) == 1
     sheet = pd.read_excel(files[0], index_col=0)
-    # 「その他」行は存在しない
-    assert "その他" not in sheet.index
-    # セクションごとの行に名前だけが入る（セクション名の接頭辞は付かない）
-    assert "PMA" in sheet.loc["緩和回診", "6月1日（月）"]
-    assert sheet.loc["NST回診", "6月1日（月）"] == "B"
-    assert sheet.loc["学会", "6月1日（月）"] == "C"
-    # 行順: 固定行の後に、other_sections の定義順でセクション行が並ぶ
-    index = list(sheet.index)
-    assert index.index("外来（当直記載のみ）") < index.index("緩和回診")
-    assert index.index("緩和回診") < index.index("NST回診")
-    assert index.index("NST回診") < index.index("学会")
+    # 専用行は無く、最下段が「その他」行
+    for section in ("緩和回診", "NST回診", "学会", "役職者会議"):
+        assert section not in sheet.index
+    assert list(sheet.index)[-1] == "その他"
+    # 業務ごとに改行し、名前同士は「,」でつなぐ。
+    # 役職者会議は表示されない
+    assert sheet.loc["その他", "6月1日（月）"] == (
+        "緩和回診:PMA\nNST回診:B,D\n学会:C"
+    )
 
 
 def test_weekly_no_other_row_when_no_other_sections(tmp_path):
@@ -86,3 +84,24 @@ def test_weekly_kachogyomu_row_shown_when_present(tmp_path):
     assert sheet.loc["課長業務", "6月1日（月）"] == "B"
     index = list(sheet.index)
     assert index.index("DI等") < index.index("課長業務") < index.index("課長")
+
+
+def test_weekly_bottom_row_small_font_centered(tmp_path):
+    """最下段の「その他」行は小さいフォントで中央揃え（#372）。"""
+    from openpyxl import load_workbook
+
+    data = pd.DataFrame({
+        "Name": ["A"],
+        "日付": [1],
+        "専属業務": ["調剤室"],
+        "兼務業務": ["NST回診"],
+        "当直": ["なし"],
+    })
+    files = CalendarCreator.mk_weekly_shift_schedule(data, 2026, 6, tmp_path)
+    sheet = load_workbook(files[0]).active
+    bottom = sheet.max_row
+    assert sheet.cell(row=bottom, column=1).value == "その他"
+    cell = sheet.cell(row=bottom, column=2)
+    assert cell.value == "NST回診:A"
+    assert cell.font.size == 9
+    assert cell.alignment.horizontal == "center"
