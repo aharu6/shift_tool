@@ -1475,6 +1475,17 @@ def test_jisshu_assignment_follows_requests():
     assert solver.Value(optimizer.jisshu_shifts["A", 1, "PM"]) == 0
 
 
+def test_jisshu_not_assigned_as_primary_section():
+    """実習希望が無くても専属業務に実習（20）が選ばれない（#365）。"""
+    optimizer = _jisshu_shift_optimizer(set())
+    WeeklyPlacementOptimizer(
+        optimizer.model, optimizer
+    ).apply_exclusive_assignment()
+    # 実習を専属業務として強制すると解なしになる
+    optimizer.model.Add(optimizer.shifts["A", 1, 20] == 1)
+    assert cp_model.CpSolver().Solve(optimizer.model) == cp_model.INFEASIBLE
+
+
 def test_jisshu_assignment_conflicts_with_concurrent_duties():
     """実習と同じ時間帯には、他の兼務業務（NST回診など）を重ねない。"""
     optimizer = _jisshu_shift_optimizer({("A", 1, "AM")})

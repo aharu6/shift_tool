@@ -61,11 +61,15 @@ class WeeklyPlacementOptimizer(BaseConstraint):
                     eligible_sections = [training_section]
                     is_sunday_manager = False
                 else:
+                    # 実習（20）とマスター管理（21）は希望入力
+                    # どおりにのみ配置するため、専属業務の候補から
+                    # 除外する（#365。除外しないと希望が無くても
+                    # ソルバーが置き場として選んでしまう）
                     eligible_sections = [
                         section
                         for section in self.get_eligible_sections.get(staff,[])
                         if section in placement_sections
-                        and section not in {12, 13, 18, 19, 21, 22, 24, 27}
+                        and section not in {12, 13, 18, 19, 20, 21, 22, 24, 27}
                         and section not in {28, 29}
                     ]
 
