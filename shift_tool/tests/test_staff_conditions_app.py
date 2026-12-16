@@ -19,6 +19,7 @@ import pytest
 
 from optimizer.mode4.app import (
     apply_editor_changes,
+    assign_display_order,
     build_column_config,
     floor_options,
     build_record,
@@ -409,3 +410,52 @@ def test_build_column_config_floor_columns_are_selectbox():
     assert None not in floor_opts
     for name in ("Floor2", "Floor3"):
         assert config[name]["type_config"]["options"][0] is None
+
+
+# ---------- 表示順の一括設定（#363） ----------
+
+
+def _order_record(name, floor, senior=False, sync=None, month="2026-12"):
+    """表示順一括設定テスト用の最小レコードを作る。"""
+    return {
+        "Name": name, "年月": month, "Floor": floor,
+        "主任以上": senior, "同期変数": sync, "表示順": None,
+    }
+
+
+def test_assign_display_order_matches_mode1_rule():
+    """Floorグループ順→主任優先→同期変数降順で10刻みに振る。"""
+    records = [
+        _order_record("一般・同期18", "3", sync=18),
+        _order_record("主任・同期9", "3", senior=True, sync=9),
+        _order_record("化療", "化療", sync=1),
+        _order_record("部長", "部長", sync=29),
+    ]
+    result = assign_display_order(records, "2026-12")
+    orders = {r["Name"]: r["表示順"] for r in result}
+    assert orders == {
+        "部長": 10, "化療": 20, "主任・同期9": 30, "一般・同期18": 40,
+    }
+    # 元のレコードは書き換えない
+    assert all(r["表示順"] is None for r in records)
+
+
+def test_assign_display_order_only_target_month():
+    """表示中の年月だけが対象で、他月はそのまま。"""
+    records = [
+        _order_record("今月", "調剤", month="2026-12"),
+        _order_record("来月", "調剤", month="2027-01"),
+    ]
+    result = assign_display_order(records, "2026-12")
+    assert result[0]["表示順"] == 10
+    assert result[1]["表示順"] is None
+
+
+def test_assign_display_order_all_months_each():
+    """「すべて」では年月ごとにそれぞれ10から振り直す。"""
+    records = [
+        _order_record("今月", "調剤", month="2026-12"),
+        _order_record("来月", "調剤", month="2027-01"),
+    ]
+    result = assign_display_order(records, "すべて")
+    assert [r["表示順"] for r in result] == [10, 10]
