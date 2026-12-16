@@ -512,9 +512,8 @@ def test_weekly_schedule_shows_palliative_care_am_and_pm_names(tmp_path, monkeyp
 
     weekly_sheet = captured_sheets[0]
     assert weekly_sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "9月1日（火）"] == "AM表示A"
-    # #212: 「その他」行は廃止され、緩和回診は独立した行に表示される
-    assert "その他" not in weekly_sheet.index
-    assert weekly_sheet.loc["緩和回診", "9月1日（火）"] == "PM表示A"
+    # #372: 緩和回診は最下段の「その他」行にまとめて表示される
+    assert weekly_sheet.loc["その他", "9月1日（火）"] == "緩和回診:PM表示A"
 
 
 def test_weekly_schedule_marks_oncall_display_name(tmp_path, monkeypatch):
