@@ -194,12 +194,12 @@ def test_filter_combines_month_and_keyword():
 
 
 def test_month_options_lists_months_in_order():
-    """選択肢は「すべて」→年月（時系列順）→「未設定」（あれば）の順。"""
+    """選択肢は「すべて」→年月（新しい月が上）→「未設定」（あれば）の順。"""
     records = dummy_staff_list()
-    assert month_options(records) == ["すべて", "2026-12", "2027-01"]
+    assert month_options(records) == ["すべて", "2027-01", "2026-12"]
     records[0]["年月"] = None
     assert month_options(records) == [
-        "すべて", "2026-12", "2027-01", "未設定",
+        "すべて", "2027-01", "2026-12", "未設定",
     ]
 
 
