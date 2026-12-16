@@ -412,6 +412,14 @@ def test_build_column_config_floor_columns_are_selectbox():
         assert config[name]["type_config"]["options"][0] is None
 
 
+def test_sunday_column_help_explains_true_false():
+    """日曜出勤列の案内でチェック有無とTrue/Falseの対応を示す（#354）。"""
+    config = build_column_config([])
+    help_text = config["日曜出勤"]["help"]
+    assert "チェックがついていればTrue" in help_text
+    assert "入っていなければFalse" in help_text
+
+
 # ---------- 表示順の一括設定（#363） ----------
 
 
