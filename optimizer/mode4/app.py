@@ -1096,6 +1096,10 @@ def main() -> None:
                     st.session_state["records"], preview_month
                 )
                 st.session_state["preview_month_value"] = preview_month
+                st.session_state["preview_names"] = list(
+                    st.session_state["preview_frame"]
+                    .attrs.get("mode1_names", [])
+                )
                 _reset_editor()
                 st.rerun()
             if st.session_state.get("preview_message"):
@@ -1106,59 +1110,63 @@ def main() -> None:
                     frame_preview, hide_index=True, width="stretch"
                 )
                 st.caption(
-                    "並びを変えたいときは、下の表の「新しい順位」を"
-                    "書き換えて「この順番で決定」を押してください。"
-                    "その順番に合わせて表示順番号が10刻みで"
-                    "振り直されます（保存は「ファイルに保存」）。"
+                    "並びを変えたいときは、各行の↑↓ボタンで"
+                    "1つずつ動かして「この順番で決定」を押して"
+                    "ください。その順番に合わせて表示順番号が"
+                    "10刻みで振り直されます"
+                    "（保存は「ファイルに保存」）。"
                 )
-                edit_frame = pd.DataFrame({
-                    "新しい順位": frame_preview["順位"],
-                    "名前（mode1月間表の並び）": (
-                        frame_preview["mode1月間表の並び"]
-                    ),
-                })
-                edited = st.data_editor(
-                    edit_frame,
-                    key=(
-                        "preview_rank_editor_"
-                        f"{st.session_state.get('preview_nonce', 0)}"
-                    ),
-                    hide_index=True,
-                    width="stretch",
-                    column_config={
-                        "新しい順位": st.column_config.NumberColumn(
-                            "新しい順位", min_value=1, step=1,
-                        ),
-                        "名前（mode1月間表の並び）": (
-                            st.column_config.TextColumn(
-                                "名前（mode1月間表の並び）",
-                                disabled=True,
-                            )
-                        ),
-                    },
-                )
+                mode1_names = frame_preview.attrs.get("mode1_names", [])
+                labels = dict(zip(
+                    mode1_names, frame_preview["mode1月間表の並び"]
+                ))
+                if "preview_names" not in st.session_state:
+                    st.session_state["preview_names"] = list(mode1_names)
+                preview_names = st.session_state["preview_names"]
+                for position, name in enumerate(preview_names):
+                    name_col, up_col, down_col = st.columns([8, 1, 1])
+                    with name_col:
+                        st.write(
+                            f"{position + 1}. "
+                            f"{labels.get(name, name)}"
+                        )
+                    with up_col:
+                        if st.button(
+                            "↑", key=f"preview_up_{position}",
+                            disabled=position == 0,
+                        ):
+                            preview_names[position - 1], \
+                                preview_names[position] = (
+                                    preview_names[position],
+                                    preview_names[position - 1],
+                                )
+                            st.rerun()
+                    with down_col:
+                        if st.button(
+                            "↓", key=f"preview_down_{position}",
+                            disabled=(
+                                position == len(preview_names) - 1
+                            ),
+                        ):
+                            preview_names[position + 1], \
+                                preview_names[position] = (
+                                    preview_names[position],
+                                    preview_names[position + 1],
+                                )
+                            st.rerun()
                 if st.button("この順番で決定"):
-                    mode1_names = frame_preview.attrs.get(
-                        "mode1_names", []
-                    )
-                    ordered = edited.sort_values("新しい順位")
-                    ordered_names = [
-                        mode1_names[index]
-                        for index in ordered.index
-                        if index < len(mode1_names)
-                    ]
                     st.session_state["records"] = apply_preview_order(
                         st.session_state["records"],
                         st.session_state["preview_month_value"],
-                        ordered_names,
+                        preview_names,
                     )
                     st.session_state["preview_frame"] = preview_order(
                         st.session_state["records"],
                         st.session_state["preview_month_value"],
                     )
-                    # 順位編集表も新しい並びで作り直す
-                    st.session_state["preview_nonce"] = (
-                        st.session_state.get("preview_nonce", 0) + 1
+                    st.session_state["preview_names"] = list(
+                        st.session_state["preview_frame"]
+                        .attrs.get("mode1_names", [])
                     )
                     _reset_editor()
                     st.session_state["preview_message"] = (
