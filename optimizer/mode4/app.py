@@ -441,6 +441,67 @@ def assign_display_order(records, month):
     return result
 
 
+def preview_order(records, month):
+    """指定年月の並び順プレビューを返す（#371）。
+
+    mode1月間表の並びとmode2月間表・週間表の並びを、実際の
+    書き出しと同じ並べ替え関数（create_calender）で計算し、
+    順位ごとに並べたDataFrameを返す。名前の後ろに表示順と
+    同期変数を併記し、なぜその位置なのか確認できるようにする。
+    """
+    from create_calender import (
+        _sort_staff_names_for_display,
+        _sort_staff_names_for_mode2,
+    )
+
+    target = [r for r in records if r.get("年月") == month and r.get("Name")]
+    staff = pd.DataFrame(target).set_index("Name")
+    names = [r["Name"] for r in target]
+    by_name = {r["Name"]: r for r in target}
+
+    def label(name):
+        record = by_name[name]
+        order = record.get("表示順")
+        sync = record.get("同期変数")
+        order_text = "未設定" if order is None else str(order)
+        sync_text = "未設定" if sync is None else str(sync)
+        floor = record.get("Floor") or "未設定"
+        senior = "・主任以上" if record.get("主任以上") else ""
+        return (
+            f"{name}（{floor}{senior}、"
+            f"表示順{order_text}、同期変数{sync_text}）"
+        )
+
+    mode1 = _sort_staff_names_for_display(names, staff)
+    mode2 = _sort_staff_names_for_mode2(names, staff)
+    frame = pd.DataFrame({
+        "順位": list(range(1, len(names) + 1)),
+        "mode1月間表の並び": [label(name) for name in mode1],
+        "mode2月間表・週間表の並び": [label(name) for name in mode2],
+    })
+    # 並び替え決定時に使う素の名前（表示ラベルから復元しないため）
+    frame.attrs["mode1_names"] = mode1
+    return frame
+
+
+def apply_preview_order(records, month, ordered_names):
+    """プレビューで決めた並びに合わせて表示順を振り直す（#371）。
+
+    ordered_names の順に、対象年月のレコードへ表示順を
+    10、20、30…と10刻みで付ける。対象外の年月と、並びに
+    含まれない人はそのまま。
+    """
+    result = [dict(record) for record in records]
+    rank_by_name = {
+        name: (index + 1) * 10
+        for index, name in enumerate(ordered_names)
+    }
+    for record in result:
+        if record.get("年月") == month and record.get("Name") in rank_by_name:
+            record["表示順"] = rank_by_name[record["Name"]]
+    return result
+
+
 def prepare_records_for_save(records):
     """保存用にレコード一覧を整えて返す。
 
@@ -1010,6 +1071,101 @@ def main() -> None:
         "再読み込みのタイミングで一覧に反映されます（保存するまでは"
         "ファイルに書き込まれません）。"
     )
+
+    # --- 並び順プレビュー（#371） ---
+    with st.expander("並び順プレビュー"):
+        st.caption(
+            "表示順を設定した結果、mode1月間表とmode2月間表・"
+            "週間表で名前がどう並ぶかを確認できます。"
+            "表の編集は「プレビューを更新」を押した時点で取り込みます。"
+        )
+        preview_months = sorted(
+            {r.get("年月") for r in records if r.get("年月")},
+            reverse=True,
+        )
+        if not preview_months:
+            st.write("年月の入ったレコードがありません")
+        else:
+            preview_month = st.selectbox(
+                "プレビューする年月", preview_months,
+                key="preview_month",
+            )
+            if st.button("プレビューを更新"):
+                _apply_pending()
+                st.session_state["preview_frame"] = preview_order(
+                    st.session_state["records"], preview_month
+                )
+                st.session_state["preview_month_value"] = preview_month
+                _reset_editor()
+                st.rerun()
+            if st.session_state.get("preview_message"):
+                st.success(st.session_state.pop("preview_message"))
+            frame_preview = st.session_state.get("preview_frame")
+            if frame_preview is not None:
+                st.dataframe(
+                    frame_preview, hide_index=True, width="stretch"
+                )
+                st.caption(
+                    "並びを変えたいときは、下の表の「新しい順位」を"
+                    "書き換えて「この順番で決定」を押してください。"
+                    "その順番に合わせて表示順番号が10刻みで"
+                    "振り直されます（保存は「ファイルに保存」）。"
+                )
+                edit_frame = pd.DataFrame({
+                    "新しい順位": frame_preview["順位"],
+                    "名前（mode1月間表の並び）": (
+                        frame_preview["mode1月間表の並び"]
+                    ),
+                })
+                edited = st.data_editor(
+                    edit_frame,
+                    key=(
+                        "preview_rank_editor_"
+                        f"{st.session_state.get('preview_nonce', 0)}"
+                    ),
+                    hide_index=True,
+                    width="stretch",
+                    column_config={
+                        "新しい順位": st.column_config.NumberColumn(
+                            "新しい順位", min_value=1, step=1,
+                        ),
+                        "名前（mode1月間表の並び）": (
+                            st.column_config.TextColumn(
+                                "名前（mode1月間表の並び）",
+                                disabled=True,
+                            )
+                        ),
+                    },
+                )
+                if st.button("この順番で決定"):
+                    mode1_names = frame_preview.attrs.get(
+                        "mode1_names", []
+                    )
+                    ordered = edited.sort_values("新しい順位")
+                    ordered_names = [
+                        mode1_names[index]
+                        for index in ordered.index
+                        if index < len(mode1_names)
+                    ]
+                    st.session_state["records"] = apply_preview_order(
+                        st.session_state["records"],
+                        st.session_state["preview_month_value"],
+                        ordered_names,
+                    )
+                    st.session_state["preview_frame"] = preview_order(
+                        st.session_state["records"],
+                        st.session_state["preview_month_value"],
+                    )
+                    # 順位編集表も新しい並びで作り直す
+                    st.session_state["preview_nonce"] = (
+                        st.session_state.get("preview_nonce", 0) + 1
+                    )
+                    _reset_editor()
+                    st.session_state["preview_message"] = (
+                        "表示順を振り直しました。"
+                        "保存するには「ファイルに保存」を押してください"
+                    )
+                    st.rerun()
 
 
 if __name__ == "__main__":
