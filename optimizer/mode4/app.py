@@ -341,11 +341,13 @@ def filter_indices(records, keyword, floor, month=MONTH_ALL, flags=(),
 def month_options(records):
     """表示期間の選択肢一覧を返す。
 
-    先頭は "すべて"、続いて設定済みの年月（文字列順＝時系列順）、
+    先頭は "すべて"、続いて設定済みの年月（新しい月が上）、
     年月が未設定のレコードがあれば最後に "未設定"。
+    よく使う最新の月を選びやすいよう、年月は降順にする。
     """
     months = sorted(
-        {record["年月"] for record in records if record.get("年月")}
+        {record["年月"] for record in records if record.get("年月")},
+        reverse=True,
     )
     options = [MONTH_ALL] + months
     if any(record.get("年月") is None for record in records):
