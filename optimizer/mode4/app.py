@@ -548,7 +548,16 @@ def build_column_config(records=None):
     for column in COLUMNS:
         name = column["name"]
         if column["type"] == "bool":
-            config[name] = st.column_config.CheckboxColumn(name)
+            # 日曜出勤は、チェックの有無がTrue/Falseのどちらを
+            # 意味するか画面案内で明示する（#354）
+            help_text = (
+                "チェックがついていればTrue、"
+                "入っていなければFalse"
+                if name == "日曜出勤" else None
+            )
+            config[name] = st.column_config.CheckboxColumn(
+                name, help=help_text
+            )
         elif column["type"] == "int":
             config[name] = st.column_config.NumberColumn(
                 name, format="%d", step=1
