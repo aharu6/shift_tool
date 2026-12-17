@@ -461,13 +461,7 @@ def test_load_december_carryover_allows_no_previous_december_result(tmp_path, mo
     assert GetPreviousData._load_december_carryover(2027, ["StaffA"]) is None
 
 
-def test_weekly_schedule_uses_display_name_from_staff_index(tmp_path, monkeypatch):
-    captured_sheets = []
-    monkeypatch.setattr(
-        pd.DataFrame,
-        "to_excel",
-        lambda frame, *args, **kwargs: captured_sheets.append(frame.copy()),
-    )
+def test_weekly_schedule_uses_display_name_from_staff_index(tmp_path):
     shift = pd.DataFrame(
         {
             "Name": ["Staff A"],
@@ -482,18 +476,17 @@ def test_weekly_schedule_uses_display_name_from_staff_index(tmp_path, monkeypatc
         index=pd.Index(["Staff A"], name="Name"),
     )
 
-    CalendarCreator.mk_weekly_shift_schedule(shift, 2026, 9, tmp_path, staff_info)
+    files = CalendarCreator.mk_weekly_shift_schedule(
+        shift, 2026, 9, tmp_path, staff_info
+    )
+    captured_sheets = [
+        pd.read_excel(files[0], index_col=0)
+    ]
 
     assert captured_sheets[0].loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "9月1日（火）"] == "表示A"
 
 
-def test_weekly_schedule_shows_palliative_care_am_and_pm_names(tmp_path, monkeypatch):
-    captured_sheets = []
-    monkeypatch.setattr(
-        pd.DataFrame,
-        "to_excel",
-        lambda frame, *args, **kwargs: captured_sheets.append(frame.copy()),
-    )
+def test_weekly_schedule_shows_palliative_care_am_and_pm_names(tmp_path):
     shift = pd.DataFrame(
         {
             "Name": ["Staff A"],
@@ -508,21 +501,17 @@ def test_weekly_schedule_shows_palliative_care_am_and_pm_names(tmp_path, monkeyp
         index=pd.Index(["Staff A"], name="Name"),
     )
 
-    CalendarCreator.mk_weekly_shift_schedule(shift, 2026, 9, tmp_path, staff_info)
+    files = CalendarCreator.mk_weekly_shift_schedule(
+        shift, 2026, 9, tmp_path, staff_info
+    )
 
-    weekly_sheet = captured_sheets[0]
+    weekly_sheet = pd.read_excel(files[0], index_col=0)
     assert weekly_sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "9月1日（火）"] == "AM表示A"
     # #372: 緩和回診は最下段の「その他」行にまとめて表示される
     assert weekly_sheet.loc["その他", "9月1日（火）"] == "緩和回診:PM表示A"
 
 
-def test_weekly_schedule_marks_oncall_display_name(tmp_path, monkeypatch):
-    captured_sheets = []
-    monkeypatch.setattr(
-        pd.DataFrame,
-        "to_excel",
-        lambda frame, *args, **kwargs: captured_sheets.append(frame.copy()),
-    )
+def test_weekly_schedule_marks_oncall_display_name(tmp_path):
     shift = pd.DataFrame(
         {
             "Name": ["Staff A", "Staff B"],
@@ -537,7 +526,12 @@ def test_weekly_schedule_marks_oncall_display_name(tmp_path, monkeypatch):
         index=pd.Index(["Staff A", "Staff B"], name="Name"),
     )
 
-    CalendarCreator.mk_weekly_shift_schedule(shift, 2026, 9, tmp_path, staff_info)
+    files = CalendarCreator.mk_weekly_shift_schedule(
+        shift, 2026, 9, tmp_path, staff_info
+    )
+    captured_sheets = [
+        pd.read_excel(files[0], index_col=0)
+    ]
 
     assert captured_sheets[0].loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "9月1日（火）"] == "表示A ◎"
     assert captured_sheets[0].loc["監査AM", "9月2日（水）"] == "表示B ◎"
