@@ -344,7 +344,18 @@ def _apply_weekly_appearance(excel_path, holidays=()):
             holiday_month_days.add((value.month, value.day))
 
     workbook = load_workbook(excel_path, rich_text=True)
-    sheet = workbook.active
+    for sheet in workbook.worksheets:
+        _apply_weekly_appearance_sheet(sheet, holiday_month_days)
+    workbook.save(excel_path)
+
+
+def _apply_weekly_appearance_sheet(sheet, holiday_month_days):
+    """週間表1シート分の見た目を整える（#381で複数シート対応）。"""
+    import re
+
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
     max_row = sheet.max_row
     max_column = sheet.max_column
     # A1の「専属業務」は実物では空欄
@@ -452,7 +463,6 @@ def _apply_weekly_appearance(excel_path, holidays=()):
     sheet.page_margins.right = 0.25
     sheet.page_margins.top = 0.4
     sheet.page_margins.bottom = 0.4
-    workbook.save(excel_path)
 
 
 def _apply_weekly_wrap_text(excel_path):
@@ -1904,7 +1914,9 @@ class CalendarCreator:
         直接更新するため、この関数の呼び出し後は日付列が文字列になる点に注意する。
         """
         files = []
-        
+        # 週間表は1ファイルにまとめ、週ごとにシートを分ける（#381）
+        week_sheets = []
+
         # ポリファーマシー（火曜日）は専任にコピーする
         df_result = CalendarCreator.change_porifa(df_result, year, month)
         
@@ -2126,8 +2138,14 @@ class CalendarCreator:
                     summary[column] = '\n'.join(entries) if entries else None
                 week_df = week_df.drop(index=present_others)
                 week_df.loc['その他'] = pd.Series(summary)
-            week_file = weekly_dir / f"Shift_week_{year}_{month:02d}_week{week_num}.xlsx"
-            week_df.to_excel(week_file, index=True)
+            week_sheets.append((week_num, week_df))
+        if week_sheets:
+            week_file = weekly_dir / f"Shift_week_{year}_{month:02d}.xlsx"
+            with pd.ExcelWriter(week_file) as writer:
+                for week_num, week_df in week_sheets:
+                    week_df.to_excel(
+                        writer, sheet_name=f"第{week_num}週", index=True
+                    )
             # 折り返し（#218）に加え、フォント・列幅・罫線などを整える
             _apply_weekly_appearance(week_file, holidays=holidays)
             files.append(week_file)

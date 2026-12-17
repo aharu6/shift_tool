@@ -1252,10 +1252,11 @@ def test_weekly_excel_iso_week_year_rollover(tmp_path):
 
     files = CalendarCreator.mk_weekly_shift_schedule(data, 2018, 12, tmp_path)
 
-    assert [file.name for file in files] == [
-        "Shift_week_2018_12_week52.xlsx", "Shift_week_2018_12_week1.xlsx"
-    ]
-    first, second = [pd.read_excel(file, index_col=0) for file in files]
+    # 週間表は1ファイルにまとめ、週ごとにシートを分ける（#381）
+    assert [file.name for file in files] == ["Shift_week_2018_12.xlsx"]
+    sheets = pd.read_excel(files[0], sheet_name=None, index_col=0)
+    assert list(sheets) == ["第52週", "第1週"]
+    first, second = sheets["第52週"], sheets["第1週"]
     assert list(first.columns) == ["12月30日（日）"]
     assert list(second.columns) == ["12月31日（月）", "1月1日（火）"]
     assert "ポリファーマシーチーム:C" in second.loc["その他", "1月1日（火）"]
