@@ -66,6 +66,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from config.display_settings import (
+    SECTION_CHOICES,
+    load_display_settings,
+    save_display_settings,
+)
 from config.floor_mapping import FLOOR_MAPPING
 from staff_conditions.convert_staff_conditions import (
     DEFAULT_FOLDER as XLSX_FOLDER,
@@ -378,7 +383,7 @@ DISPLAY_ORDER_FLOOR_GROUPS = (
 )
 
 
-def assign_display_order(records, month):
+def assign_display_order(records, month, settings=None):
     """表示順を一括設定した新しいレコード一覧を返す（#363）。
 
     対象は表示中の年月（month）のレコード。month が "すべて" の
@@ -398,6 +403,11 @@ def assign_display_order(records, month):
     既存の表示順は上書きする。
     """
     result = [dict(record) for record in records]
+    if settings is None:
+        settings = load_display_settings()
+    floor_groups = tuple(settings.get("floor_order", [])) or \
+        DISPLAY_ORDER_FLOOR_GROUPS
+    sync_sign = -1 if settings.get("sync_descending", True) else 1
 
     def target_months():
         if month == MONTH_ALL:
@@ -414,9 +424,9 @@ def assign_display_order(records, month):
         position, record = item
         floor = record.get("Floor")
         group_rank = (
-            DISPLAY_ORDER_FLOOR_GROUPS.index(floor)
-            if floor in DISPLAY_ORDER_FLOOR_GROUPS
-            else len(DISPLAY_ORDER_FLOOR_GROUPS)
+            floor_groups.index(floor)
+            if floor in floor_groups
+            else len(floor_groups)
         )
         senior_rank = 0 if record.get("主任以上") in (True, 1, 1.0) else 1
         sync = record.get("同期変数")
@@ -424,7 +434,7 @@ def assign_display_order(records, month):
         if not isinstance(sync, bool):
             try:
                 if sync is not None:
-                    sync_rank, sync_value = 0, -float(sync)
+                    sync_rank, sync_value = 0, sync_sign * float(sync)
             except (TypeError, ValueError):
                 pass
         return (group_rank, senior_rank, sync_rank, sync_value, position)
@@ -1174,6 +1184,86 @@ def main() -> None:
                         "保存するには「ファイルに保存」を押してください"
                     )
                     st.rerun()
+
+    # --- 表示設定（#373・#377・#378・#379） ---
+    with st.expander("表示設定"):
+        st.caption(
+            "週間表・月間表の表示方法を設定します。"
+            "保存するとこのPCの設定ファイルに書き込まれ、"
+            "mode1・mode2の書き出しと並び順プレビューに反映されます。"
+        )
+        current = load_display_settings()
+        bottom = st.multiselect(
+            "週間表の最下段にまとめる業務",
+            SECTION_CHOICES,
+            default=[
+                s for s in current["bottom_sections"]
+                if s in SECTION_CHOICES
+            ],
+            key="settings_bottom",
+        )
+        hidden = st.multiselect(
+            "週間表に表示しない業務",
+            SECTION_CHOICES,
+            default=[
+                s for s in current["hidden_sections"]
+                if s in SECTION_CHOICES
+            ],
+            key="settings_hidden",
+        )
+        st.write("mode1月間表のFloor順番（↑↓で並び替え）")
+        if "settings_floor_order" not in st.session_state:
+            st.session_state["settings_floor_order"] = list(
+                current["floor_order"]
+            )
+        floor_order = st.session_state["settings_floor_order"]
+        for position, floor in enumerate(floor_order):
+            floor_col, up_col, down_col = st.columns([8, 1, 1])
+            with floor_col:
+                st.write(f"{position + 1}. {floor}")
+            with up_col:
+                if st.button(
+                    "↑", key=f"floor_up_{position}",
+                    disabled=position == 0,
+                ):
+                    floor_order[position - 1], floor_order[position] = (
+                        floor_order[position],
+                        floor_order[position - 1],
+                    )
+                    st.rerun()
+            with down_col:
+                if st.button(
+                    "↓", key=f"floor_down_{position}",
+                    disabled=position == len(floor_order) - 1,
+                ):
+                    floor_order[position + 1], floor_order[position] = (
+                        floor_order[position],
+                        floor_order[position + 1],
+                    )
+                    st.rerun()
+        sync_dir = st.radio(
+            "同期変数の並び",
+            ["降順（大きい人が上）", "昇順（小さい人が上）"],
+            index=0 if current["sync_descending"] else 1,
+            horizontal=True,
+            key="settings_sync_dir",
+        )
+        order_dir = st.radio(
+            "表示順の並び",
+            ["昇順（小さい番号が上）", "降順（大きい番号が上）"],
+            index=0 if current["display_order_ascending"] else 1,
+            horizontal=True,
+            key="settings_order_dir",
+        )
+        if st.button("表示設定を保存"):
+            save_display_settings({
+                "bottom_sections": bottom,
+                "hidden_sections": hidden,
+                "floor_order": list(floor_order),
+                "sync_descending": sync_dir.startswith("降順"),
+                "display_order_ascending": order_dir.startswith("昇順"),
+            })
+            st.success("表示設定を保存しました")
 
 
 if __name__ == "__main__":
