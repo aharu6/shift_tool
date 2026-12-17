@@ -877,7 +877,7 @@ def _staff_floor_ids(names, staff):
     return floors
 
 
-def _sort_staff_names_for_display(names, staff):
+def _sort_staff_names_for_display(names, staff, settings=None):
     """書き出し時の並び順にスタッフ名を並べ替える（#244）。
 
     Floorグループ順（_FLOOR_GROUP_ORDER）に並べ、グループ内は
@@ -888,12 +888,23 @@ def _sort_staff_names_for_display(names, staff):
     グループ順に無いFloorの人は最後に元の並びで付け、staff に
     無い名前も最後に元の並びで付ける（欠けを出さないため）。
     """
+    from config.display_settings import load_display_settings
     from config.floor_mapping import FLOOR_MAPPING
+
+    if settings is None:
+        settings = load_display_settings()
+    floor_order = [
+        FLOOR_MAPPING[name]
+        for name in settings.get("floor_order", [])
+        if name in FLOOR_MAPPING
+    ] or list(_FLOOR_GROUP_ORDER)
+    order_sign = 1 if settings.get("display_order_ascending", True) else -1
+    sync_sign = -1 if settings.get("sync_descending", True) else 1
 
     def sort_key(item):
         position, name = item
         unknown = (
-            len(_FLOOR_GROUP_ORDER) + 1, 1, 0.0, 0, 0, 0.0, position,
+            len(floor_order) + 1, 1, 0.0, 0, 0, 0.0, position,
         )
         if staff is None or name not in staff.index:
             return unknown
@@ -906,16 +917,16 @@ def _sort_staff_names_for_display(names, staff):
         except (TypeError, ValueError):
             floor_id = None
         group_rank = (
-            _FLOOR_GROUP_ORDER.index(floor_id)
-            if floor_id in _FLOOR_GROUP_ORDER
-            else len(_FLOOR_GROUP_ORDER)
+            floor_order.index(floor_id)
+            if floor_id in floor_order
+            else len(floor_order)
         )
         order = row.get('表示順')
         order_rank, order_value = 1, 0.0
         if not isinstance(order, bool):
             try:
                 if order is not None and not pd.isna(order):
-                    order_rank, order_value = 0, float(order)
+                    order_rank, order_value = 0, order_sign * float(order)
             except (TypeError, ValueError):
                 pass
         senior_rank = 0 if row.get('主任以上') in (True, 1, 1.0) else 1
@@ -924,7 +935,7 @@ def _sort_staff_names_for_display(names, staff):
         if not isinstance(sync, bool):
             try:
                 if sync is not None and not pd.isna(sync):
-                    sync_rank, sync_value = 0, -float(sync)
+                    sync_rank, sync_value = 0, sync_sign * float(sync)
             except (TypeError, ValueError):
                 pass
         return (
@@ -960,7 +971,7 @@ def _sort_staff_names_by_sync(names, staff):
     return [name for _, name in sorted(enumerate(names), key=sort_key)]
 
 
-def _mode2_display_sort_key(row, position):
+def _mode2_display_sort_key(row, position, settings=None):
     """mode2表示順の並びキーを返す（#181）。
 
     並び規則（2026-12-09 本人決定）:
@@ -970,26 +981,32 @@ def _mode2_display_sort_key(row, position):
 
     row はスタッフ条件の1行（Series）。None の場合は「表示順も
     同期変数も無い」ものとして最後に回す。
+    表示順・同期変数の向きは表示設定で変えられる（#378・#379）。
     """
+    if settings is None:
+        from config.display_settings import load_display_settings
+        settings = load_display_settings()
+    order_sign = 1 if settings.get("display_order_ascending", True) else -1
+    sync_sign = -1 if settings.get("sync_descending", True) else 1
     if row is not None:
         order = row.get('表示順')
         if not isinstance(order, bool):
             try:
                 if order is not None and not pd.isna(order):
-                    return (0, float(order), position)
+                    return (0, order_sign * float(order), position)
             except (TypeError, ValueError):
                 pass
         sync = row.get('同期変数')
         if not isinstance(sync, bool):
             try:
                 if sync is not None and not pd.isna(sync):
-                    return (1, 0, -float(sync), position)
+                    return (1, 0, sync_sign * float(sync), position)
             except (TypeError, ValueError):
                 pass
     return (1, 1, 0.0, position)
 
 
-def _sort_staff_names_for_mode2(names, staff):
+def _sort_staff_names_for_mode2(names, staff, settings=None):
     """スタッフ名をmode2の表示順に並べ替える（#181）。
 
     表示順がある人は表示順の昇順、ない人はその後ろに同期変数の
@@ -1001,7 +1018,7 @@ def _sort_staff_names_for_mode2(names, staff):
         row = None
         if staff is not None and name in staff.index:
             row = staff.loc[name]
-        return _mode2_display_sort_key(row, position)
+        return _mode2_display_sort_key(row, position, settings)
 
     return [name for _, name in sorted(enumerate(names), key=sort_key)]
 
@@ -1994,9 +2011,18 @@ class CalendarCreator:
 
             # 下記のセクションは専用の行を作らず、最下段の「その他」行に
             # 「業務名:Name1,Name2」の形でまとめて表示する（#372）。
-            # 兼務業務のうち、「臨床薬剤課会議」と「役職者会議」は
-            # 表には表示しない、other_sectionsにも含めない
-            other_sections = ['緩和回診','緩和回診(専任)','ポリファーマシーチーム','認知症せん妄ラウンド','心不全回診','NST回診','実習','マスター管理','医薬品安全使用WG','学会','研修','ICT回診','薬審']
+            # 対象業務と表示しない業務は表示設定で選べる（#373）。
+            # 既定では「臨床薬剤課会議」と「役職者会議」は表示しない
+            from config.display_settings import load_display_settings
+            display_settings = load_display_settings()
+            hidden_sections = set(
+                display_settings.get("hidden_sections", [])
+            )
+            other_sections = [
+                section
+                for section in display_settings.get("bottom_sections", [])
+                if section not in hidden_sections
+            ]
 
             # 「外来」行は当直者の名前のみ記載されるため、表示名にその旨を補足する
             week_df = week_df.rename(index={'外来': '外来（当直記載のみ）'})
@@ -2030,7 +2056,8 @@ class CalendarCreator:
                         not row['希望出勤']
                         or section in row_order
                         or section in other_sections
-                        or section in {'休み', '休', '明け', '外来', '役職者会議', ''}
+                        or section in {'休み', '休', '明け', '外来', ''}
+                        or section in hidden_sections
                     ):
                         continue
                     date = row['日付_datetime']

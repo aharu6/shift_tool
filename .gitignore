@@ -89,6 +89,9 @@ staff_conditions.json
 staff_conditions/*.json
 !staff_conditions/staff_conditions_sample.json
 
+# 表示設定（PCごとのローカル設定 #373）
+config/display_settings.json
+
 # 実行結果ファイル（実名を含むためpushしない）
 result/work_status_wide_*.xlsx
 result/work_status_wide_*.csv
