@@ -1019,8 +1019,9 @@ def test_saturday_admission_and_chemo_count_in_correct_periods():
         for day, label, var, _ in constraint.optimizer.staffing_shortages
         if day == 6
     }
-    assert shortages["調剤AM"] == 4
-    assert shortages["調剤PM"] == 4
+    # 土曜の調剤目標はAM7・PM6（#385）
+    assert shortages["調剤AM"] == 5
+    assert shortages["調剤PM"] == 5
     assert shortages["化療_AM"] == 1
     assert shortages["化療_PM"] == 1
 

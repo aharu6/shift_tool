@@ -319,7 +319,7 @@ class WeeklyPlacementOptimizer(BaseConstraint):
                     counts.append(counted)
             # 調剤室は月-金6名（監査含む）、土曜AM7名・PM6名（#385）
             if weekday == 5:
-                am_target, pm_target = 6, 5
+                am_target, pm_target = 7, 6
             else:
                 am_target = pm_target = 6
             self._add_staffing_target(day, "調剤AM", sum(morning), am_target)
