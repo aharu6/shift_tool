@@ -125,7 +125,7 @@ def test_weekly_jitan_suffix(tmp_path):
     )
     sheet = _weekly_sheet(tmp_path, data, staff_info)
     dispensing = sheet.loc[
-        "調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）",
+        "調剤室\n（月-金6名監査含）\n（土AM7名PM6名監査含）",
         "6月1日（月）",
     ]
     assert dispensing == "A(時短)"
@@ -148,7 +148,7 @@ def test_weekly_jitan_suffix_follows_display_name(tmp_path):
     )
     sheet = _weekly_sheet(tmp_path, data, staff_info)
     dispensing = sheet.loc[
-        "調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）",
+        "調剤室\n（月-金6名監査含）\n（土AM7名PM6名監査含）",
         "6月1日（月）",
     ]
     assert dispensing == "表示A(時短)"
@@ -168,7 +168,7 @@ def test_weekly_without_jitan_column_is_unchanged(tmp_path):
     staff_info = pd.DataFrame({"表示名": [None]}, index=["A"])
     sheet = _weekly_sheet(tmp_path, data, staff_info)
     dispensing = sheet.loc[
-        "調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）",
+        "調剤室\n（月-金6名監査含）\n（土AM7名PM6名監査含）",
         "6月1日（月）",
     ]
     assert dispensing == "A"
@@ -210,7 +210,7 @@ def test_weekly_jitan_oncall_has_no_suffix(tmp_path):
         {"時短": [True, False], "表示名": [None, None]}, index=["A", "B"]
     )
     sheet = _weekly_sheet(tmp_path, data, staff_info)
-    dispensing_row = "調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）"
+    dispensing_row = "調剤室\n（月-金6名監査含）\n（土AM7名PM6名監査含）"
     assert sheet.loc[dispensing_row, "6月1日（月）"] == "A◎"
     assert sheet.loc[dispensing_row, "6月2日（火）"] == "A(時短)"
     assert sheet.loc["4階\n月5名、火～土4名", "6月1日（月）"] == "B ◎"

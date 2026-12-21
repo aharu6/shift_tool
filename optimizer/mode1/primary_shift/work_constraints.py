@@ -673,8 +673,8 @@ class WorkConstraints(BaseConstraint):
             return holiday_target
 
         weekday = self._get_weekday(day)
-        week_number = (day - 1) // 7 + 1
-        dispensing_required = 6 if weekday == 4 and week_number % 2 == 0 else 7
+        # 調剤室は月-金6名（監査含む）、土曜は7名（#385）
+        dispensing_required = 7 if weekday == 5 else 6
         section_requirements = self._get_section_min_requirements(
             day=day,
             weekday=weekday,

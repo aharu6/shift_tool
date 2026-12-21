@@ -49,7 +49,7 @@ def test_weekly_no_other_row_when_no_other_sections(tmp_path):
 
     sheet = pd.read_excel(files[0], index_col=0)
     assert "その他" not in sheet.index
-    assert sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "6月1日（月）"] == "A"
+    assert sheet.loc["調剤室\n（月-金6名監査含）\n（土AM7名PM6名監査含）", "6月1日（月）"] == "A"
 
 
 def test_weekly_kachogyomu_row_hidden_when_empty(tmp_path):

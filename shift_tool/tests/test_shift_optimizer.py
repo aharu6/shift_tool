@@ -1116,11 +1116,12 @@ def test_daily_attendance_target_uses_section_and_dispensing_requirements():
         "4F": 5,
     }
 
-    assert constraint._get_daily_attendance_target(1) == 16
+    # 調剤分は月-金6名（#385）
+    assert constraint._get_daily_attendance_target(1) == 15
     assert constraint._get_daily_attendance_target(4) == 4
 
 
-@pytest.mark.parametrize(("day", "expected"), [(1, 20), (2, 20), (3, 16), (9, 19)])
+@pytest.mark.parametrize(("day", "expected"), [(1, 19), (2, 19), (3, 16), (9, 19)])
 def test_daily_attendance_target_excludes_overlapping_roles(day, expected):
     constraint = WorkConstraints.__new__(WorkConstraints)
     constraint.year, constraint.month, constraint.days = 2026, 10, 31

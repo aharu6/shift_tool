@@ -317,11 +317,10 @@ class WeeklyPlacementOptimizer(BaseConstraint):
                     self.model.Add(counted + busy <= 1)
                     self.model.Add(counted >= sum(base_sections) - busy)
                     counts.append(counted)
-            if weekday == 4:
-                am_target, pm_target = (7, 6) if (day - 1) // 7 % 2 == 0 else (6, 5)
-            elif weekday == 5:
+            # 調剤室は月-金6名（監査含む）、土曜AM7名・PM6名（#385）
+            if weekday == 5:
                 am_target, pm_target = 6, 5
             else:
-                am_target = pm_target = 7
+                am_target = pm_target = 6
             self._add_staffing_target(day, "調剤AM", sum(morning), am_target)
             self._add_staffing_target(day, "調剤PM", sum(afternoon), pm_target)

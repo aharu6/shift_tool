@@ -265,8 +265,9 @@ def test_half_day_primary_assignment_counts_only_working_period():
         label: solver.Value(var)
         for _, label, var, _ in optimizer.staffing_shortages
     }
-    assert shortages["調剤AM"] == 7
-    assert shortages["調剤PM"] == 6
+    # 調剤室は月-金6名（#385）
+    assert shortages["調剤AM"] == 6
+    assert shortages["調剤PM"] == 5
 
 
 @pytest.mark.parametrize(
@@ -965,8 +966,8 @@ def test_dispensing_counts_overlapping_pm_duties_once():
         label: solver.Value(var)
         for _, label, var, _ in constraint.optimizer.staffing_shortages
     }
-    assert shortages["調剤AM"] == 6
-    assert shortages["調剤PM"] == 7
+    assert shortages["調剤AM"] == 5
+    assert shortages["調剤PM"] == 6
 
 
 def test_saturday_admission_and_chemo_count_in_correct_periods():
@@ -1132,7 +1133,7 @@ def test_weekly_excel_palliative_times_and_nst(tmp_path):
     files = CalendarCreator.mk_weekly_shift_schedule(data, 2026, 6, tmp_path)
     assert len(files) == 1
     sheet = pd.read_excel(files[0], index_col=0)
-    assert "AMA" in sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "6月1日（月）"]
+    assert "AMA" in sheet.loc["調剤室\n（月-金6名監査含）\n（土AM7名PM6名監査含）", "6月1日（月）"]
     # #372: 対象業務は最下段の「その他」行にまとめて表示される
     assert list(sheet.index)[-1] == "その他"
     assert "緩和回診:PMA" in sheet.loc["その他", "6月1日（月）"]
@@ -1152,7 +1153,7 @@ def test_weekly_excel_saturday_chemo_ict_and_master(tmp_path):
     })
     files = CalendarCreator.mk_weekly_shift_schedule(data, 2026, 6, tmp_path)
     sheet = pd.read_excel(files[0], index_col=0)
-    assert sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "6月6日（土）"] == "AMA"
+    assert sheet.loc["調剤室\n（月-金6名監査含）\n（土AM7名PM6名監査含）", "6月6日（土）"] == "AMA"
     assert sheet.loc["化療", "6月6日（土）"] == "PMA"
     # #372: マスター管理・ICT回診は最下段の「その他」行に表示される
     assert sheet.loc["その他", "6月6日（土）"] == "マスター管理:PMA"
@@ -1170,7 +1171,7 @@ def test_weekly_excel_saturday_admission_moves_to_dispensing_pm(tmp_path):
     files = CalendarCreator.mk_weekly_shift_schedule(data, 2026, 6, tmp_path)
     sheet = pd.read_excel(files[0], index_col=0)
     assert sheet.loc["入退院センター", "6月6日（土）"] == "AMA"
-    assert sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "6月6日（土）"] == "PMA"
+    assert sheet.loc["調剤室\n（月-金6名監査含）\n（土AM7名PM6名監査含）", "6月6日（土）"] == "PMA"
 
 
 def test_weekly_excel_saturday_admission_shows_only_worked_half(tmp_path):
@@ -1185,7 +1186,7 @@ def test_weekly_excel_saturday_admission_shows_only_worked_half(tmp_path):
     files = CalendarCreator.mk_weekly_shift_schedule(data, 2026, 6, tmp_path)
     sheet = pd.read_excel(files[0], index_col=0)
     assert sheet.loc["入退院センター", "6月6日（土）"] == "AMB"
-    assert sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "6月6日（土）"] == "PMA"
+    assert sheet.loc["調剤室\n（月-金6名監査含）\n（土AM7名PM6名監査含）", "6月6日（土）"] == "PMA"
 
 
 def test_weekly_excel_palliative_half_day_does_not_show_off_period(tmp_path):
@@ -1199,7 +1200,7 @@ def test_weekly_excel_palliative_half_day_does_not_show_off_period(tmp_path):
     })
     files = CalendarCreator.mk_weekly_shift_schedule(data, 2026, 6, tmp_path)
     sheet = pd.read_excel(files[0], index_col=0)
-    assert pd.isna(sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "6月1日（月）"])
+    assert pd.isna(sheet.loc["調剤室\n（月-金6名監査含）\n（土AM7名PM6名監査含）", "6月1日（月）"])
     assert pd.isna(sheet.loc["4階\n月5名、火～土4名", "6月4日（木）"])
     assert "緩和回診:PMA" in sheet.loc["その他", "6月1日（月）"]
     assert "緩和回診:AMB" in sheet.loc["その他", "6月4日（木）"]
@@ -1216,7 +1217,7 @@ def test_weekly_excel_holiday_saturday_admission_is_unchanged(tmp_path):
     files = CalendarCreator.mk_weekly_shift_schedule(data, 2025, 5, tmp_path)
     sheet = pd.read_excel(files[0], index_col=0)
     assert sheet.loc["入退院センター", "5月3日（土）"] == "A"
-    assert pd.isna(sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "5月3日（土）"])
+    assert pd.isna(sheet.loc["調剤室\n（月-金6名監査含）\n（土AM7名PM6名監査含）", "5月3日（土）"])
 
 
 def test_weekly_excel_spans_december_and_january_in_calendar_order(tmp_path):
@@ -1236,7 +1237,7 @@ def test_weekly_excel_spans_december_and_january_in_calendar_order(tmp_path):
         "12月29日（火）", "12月30日（水）", "12月31日（木）",
         "1月1日（金）", "1月2日（土）", "1月3日（日）",
     ]
-    assert sheet.loc["調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）", "12月31日（木）"] == "PMC"
+    assert sheet.loc["調剤室\n（月-金6名監査含）\n（土AM7名PM6名監査含）", "12月31日（木）"] == "PMC"
     assert "ポリファーマシーチーム:D" in sheet.loc["その他", "1月1日（金）"]
     assert sheet.loc["化療", "1月2日（土）"] == "PME"
 

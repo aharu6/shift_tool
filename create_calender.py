@@ -1840,7 +1840,7 @@ class CalendarCreator:
             week_df = week_df.reindex(order)
 
         labels = {
-            "調剤室": "調剤室\n（月-木6名監査含）\n（金は隔週で6名/AM6名PM5名）\n（土AM7名PM6名監査含）",
+            "調剤室": "調剤室\n（月-金6名監査含）\n（土AM7名PM6名監査含）",
             "監査_AM": "監査AM",
             "監査_PM": "監査PM",
             "1-2階": "1-2階\n救急、OR、ICU、1E",
