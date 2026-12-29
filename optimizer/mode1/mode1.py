@@ -83,7 +83,7 @@ class Mode1Optimizer:
         )
         return built
 
-    def mode1_initial_shift():
+    def mode1_initial_shift(year=None, month=None, offrequest_day=None):
         print("初回の当直・出勤有無を決めるモードが選択されました。")
         print("シフト作成を開始します。対象年と対象月はこれから入力してください。入力は半角でお願いします。\n"
             "入力が終わったらEnterキーで次に進みます。\n"
@@ -96,11 +96,15 @@ class Mode1Optimizer:
         1. 入力受付
         ==============================================================
         """
-        year = int(input("対象年を入力してください（例：2026）: "))
-        month = int(input("対象月を入力してください（例：1～12）: "))
-        offrequest_day = Mode1Optimizer._parse_offrequest_day(
-            input("作成する月の指定休日数を入力してください（0.5日単位）: ")
-        )
+        # 起動画面（#374）で入力済みの場合はコンソール入力を省略する
+        if year is None:
+            year = int(input("対象年を入力してください（例：2026）: "))
+        if month is None:
+            month = int(input("対象月を入力してください（例：1～12）: "))
+        if offrequest_day is None:
+            offrequest_day = Mode1Optimizer._parse_offrequest_day(
+                input("作成する月の指定休日数を入力してください（0.5日単位）: ")
+            )
         if month < 1 or month > 12:
             print("エラー: 月は1から12の範囲で指定してください。")
             return 1
