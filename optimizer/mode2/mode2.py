@@ -305,7 +305,7 @@ class Mode2Optimizer:
         )
         return mark, red
 
-    def mode2_adjust_shift():
+    def mode2_adjust_shift(year=None, month=None):
         """
         出勤有無調整後の週間配置を決めるモードの処理を行う関数
         """
@@ -318,8 +318,11 @@ class Mode2Optimizer:
         1. 入力受付
         ==============================================================
         """
-        year = int(input("対象年を入力してください（例：2026):"))
-        month = int(input("対象月を入力してください(例:10):"))
+        # 起動画面（#374）で入力済みの場合はコンソール入力を省略する
+        if year is None:
+            year = int(input("対象年を入力してください（例：2026):"))
+        if month is None:
+            month = int(input("対象月を入力してください(例:10):"))
         
         if month < 1 or month >12:
             raise ValueError("エラー:月は1から12の範囲で入力してください")

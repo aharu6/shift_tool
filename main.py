@@ -29,6 +29,7 @@ import os
 from openpyxl import load_workbook
 from openpyxl.styles import Border
 from run_log import RunLog,TeeStream
+from launcher import show_launcher
 from get_previous_data import GetPreviousData
 from optimizer.mode2.mode2 import Mode2Optimizer
 from staff_conditions.convert_staff_conditions import (
@@ -238,15 +239,20 @@ def create_shift_schedule():
     print("シフト作成を開始します。\n")
     print("開始前に、スタッフ条件が最新の内容になっているか確認してください。")
     print("（当直月1回・日曜出勤・Floorなどの変更が反映されているか）\n")
-    print("初回の当直・出勤有無を決める場合は1を。\n")
-    print("調整後の週間配置を決める場合は2を選択してください")
-    print("使い方（README）を見る場合は3を選択してください")
-    print("スタッフ条件を編集する場合は4を選択してください")
-    mode = int(input("モードを選択してください（1、2、3または4）: "))
-    if mode not in [1, 2, 3, 4]:
-        raise ValueError("エラー: 1、2、3または4を入力してください。最初からやり直してください")
+    # 起動画面（tkinter）でモード・対象年月・指定休日数を選ぶ（#374）。
+    # 画面が使えない環境では従来のコンソール入力にフォールバックする。
+    settings = show_launcher()
+    if settings is None:
+        print("初回の当直・出勤有無を決める場合は1を。\n")
+        print("調整後の週間配置を決める場合は2を選択してください")
+        print("使い方（README）を見る場合は3を選択してください")
+        print("スタッフ条件を編集する場合は4を選択してください")
+        mode = int(input("モードを選択してください（1、2、3または4）: "))
+        if mode not in [1, 2, 3, 4]:
+            raise ValueError("エラー: 1、2、3または4を入力してください。最初からやり直してください")
     else:
-        print(f"選択されたモード: {mode}")
+        mode = settings.mode
+    print(f"選択されたモード: {mode}")
 
     if mode == 3:
         # README閲覧モードではスタッフ条件JSONの作成は行わない
@@ -262,10 +268,22 @@ def create_shift_schedule():
     _create_staff_conditions_json_at_startup()
     print("\n")
     if mode == 1:
-        Mode1Optimizer.mode1_initial_shift()
+        if settings is not None:
+            Mode1Optimizer.mode1_initial_shift(
+                year=settings.year,
+                month=settings.month,
+                offrequest_day=settings.offrequest_day,
+            )
+        else:
+            Mode1Optimizer.mode1_initial_shift()
 
     elif mode == 2:
-        Mode2Optimizer.mode2_adjust_shift()
+        if settings is not None:
+            Mode2Optimizer.mode2_adjust_shift(
+                year=settings.year, month=settings.month
+            )
+        else:
+            Mode2Optimizer.mode2_adjust_shift()
 
 if __name__ == "__main__":
     RunLog._setup_run_log()
